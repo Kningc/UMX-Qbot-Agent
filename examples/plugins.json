@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "plugins": [
+    {
+      "specifier": "@qq-bot/plugin-ai-agent",
+      "config": {
+        "allowedGroupIds": ["REPLACE_WITH_GROUP_ID"],
+        "baseURL": "https://api.llm.ustc.edu.cn/v1",
+        "model": "glm-5.2",
+        "proxyUrl": "socks5h://127.0.0.1:1080",
+        "maxInputChars": 8000,
+        "maxOutputChars": 8000,
+        "maxOutputTokens": 8192,
+        "timeoutMs": 240000,
+        "dailyRequestLimitPerGroup": 0,
+        "maxConcurrentRequests": 4,
+        "maxToolSteps": 6,
+        "cooldownMs": 0,
+        "webSearchMaxResults": 10
+      },
+      "secrets": {
+        "apiKey": "AI_AGENT_API_KEY",
+        "webSearchApiKey": "TAVILY_API_KEY"
+      }
+    }
+  ]
+}
+

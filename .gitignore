@@ -1,0 +1,10 @@
+node_modules/
+.pnpm-store/
+dist/
+coverage/
+.cache/
+*.tgz
+!vendor/*.tgz
+.env
+*.log
+.DS_Store
