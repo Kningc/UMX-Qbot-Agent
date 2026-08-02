@@ -17,6 +17,7 @@ import {
   extractMentionPrompt,
   formatAgentReply,
   markdownToPlainText,
+  prepareFinalAnswerStep,
   toWebResponse,
   type AiAgentResponder
 } from "./index.js";
@@ -125,6 +126,17 @@ describe("ai-agent plugin", () => {
     expect(extractMentionPrompt("@UMX_bot 你好")).toBe("你好");
     expect(extractMentionPrompt("你好")).toBe("你好");
     expect(extractMentionPrompt("@UMX_bot")).toBe("");
+  });
+
+  it("reserves the final tool-loop step for a text answer", () => {
+    expect(prepareFinalAnswerStep(4, 6, "base instructions")).toBeUndefined();
+    expect(prepareFinalAnswerStep(5, 6, "base instructions")).toMatchObject({
+      toolChoice: "none",
+      activeTools: []
+    });
+    expect(
+      prepareFinalAnswerStep(5, 6, "base instructions")?.instructions
+    ).toContain("不要再调用任何工具");
   });
 
   it("classifies common model, network, search and QQ failures", () => {

@@ -39,6 +39,9 @@ const SPONTANEOUS_MAX_OUTPUT_CHARS = 160;
 const SPONTANEOUS_MAX_OUTPUT_TOKENS = 128;
 const SPONTANEOUS_TIMEOUT_MS = 30_000;
 
+const FINAL_ANSWER_INSTRUCTION =
+  "这是工具循环的最后一步。不要再调用任何工具；请仅根据已有信息直接回答用户。若资料不足，应明确说明不确定之处。";
+
 const configSchema = z
   .object({
     allowedGroupIds: z.array(z.string().trim().min(1)).min(1),
@@ -112,6 +115,19 @@ export interface AiAgentGenerationDiagnostic {
   }>;
   usage: unknown;
   providerMetadata: unknown;
+}
+
+export function prepareFinalAnswerStep(
+  stepNumber: number,
+  maxToolSteps: number,
+  instructions: string
+) {
+  if (stepNumber < maxToolSteps - 1) return undefined;
+  return {
+    toolChoice: "none" as const,
+    activeTools: [],
+    instructions: `${instructions}\n${FINAL_ANSWER_INSTRUCTION}`
+  };
 }
 
 export interface AiAgentPluginDependencies {
@@ -557,6 +573,12 @@ function createToolLoopResponder(
         : {})
     },
     toolChoice: "auto",
+    prepareStep: ({ stepNumber }) =>
+      prepareFinalAnswerStep(
+        stepNumber,
+        config.maxToolSteps,
+        config.instructions
+      ),
     stopWhen: stepCountIs(config.maxToolSteps),
     maxOutputTokens: config.maxOutputTokens,
     providerOptions: {
