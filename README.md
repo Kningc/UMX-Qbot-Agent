@@ -47,6 +47,7 @@ dependency，由 qq-bot 宿主提供。
 
 ## 当前高额度配置
 
+- 模型推理强度：high（可配置为 low / medium / high）
 - 输入/输出字符：8000 / 8000
 - 最大模型输出：8192 tokens
 - 总超时：240 秒
