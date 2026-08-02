@@ -72,7 +72,8 @@ const configSchema = z
     maxOutputChars: z.int().min(100).max(8_000).default(2_000),
     timeoutMs: z.int().min(1_000).max(240_000).default(90_000),
     maxOutputTokens: z.int().min(32).max(8_192).default(1_024),
-    maxConcurrentRequests: z.int().min(1).max(4).default(2),
+    maxConcurrentRequests: z.int().min(1).max(4).default(3),
+    maxConcurrentRequestsPerGroup: z.int().min(1).max(4).default(3),
     maxToolSteps: z.int().min(1).max(8).default(3),
     cooldownMs: z.int().min(0).max(60_000).default(10_000),
     dailyRequestLimitPerGroup: z.int().min(0).max(10_000).default(200)
@@ -88,8 +89,29 @@ export type AiAgentConfig = z.infer<typeof configSchema>;
 export interface AiAgentResponder {
   generate(
     prompt: string,
-    options: { signal: AbortSignal; timeoutMs: number }
+    options: {
+      signal: AbortSignal;
+      timeoutMs: number;
+      onDiagnostic?: (diagnostic: AiAgentGenerationDiagnostic) => void;
+    }
   ): Promise<string>;
+}
+
+export interface AiAgentGenerationDiagnostic {
+  finishReason: unknown;
+  rawFinishReason: unknown;
+  stepCount: number;
+  maxToolSteps: number;
+  lastStepHasToolCalls: boolean;
+  steps: Array<{
+    stepNumber: number;
+    finishReason: unknown;
+    rawFinishReason: unknown;
+    textLength: number;
+    toolNames: string[];
+  }>;
+  usage: unknown;
+  providerMetadata: unknown;
 }
 
 export interface AiAgentPluginDependencies {
@@ -552,6 +574,25 @@ function createToolLoopResponder(
         abortSignal: options.signal,
         timeout: options.timeoutMs
       });
+      const lastStep = result.steps.at(-1);
+      options.onDiagnostic?.({
+        finishReason: result.finishReason,
+        rawFinishReason: lastStep?.rawFinishReason,
+        stepCount: result.steps.length,
+        maxToolSteps: config.maxToolSteps,
+        lastStepHasToolCalls: (lastStep?.toolCalls.length ?? 0) > 0,
+        steps: result.steps.map((step) => ({
+          stepNumber: step.stepNumber,
+          finishReason: step.finishReason,
+          rawFinishReason: step.rawFinishReason,
+          textLength: step.text.length,
+          toolNames: step.toolCalls
+            .map((call) => call?.toolName)
+            .filter((name): name is string => typeof name === "string")
+        })),
+        usage: result.totalUsage,
+        providerMetadata: lastStep?.providerMetadata
+      });
       return result.text;
     }
   };
@@ -618,7 +659,7 @@ export function formatAgentReply(markdown: string): RichMessageContent {
 export function extractMentionPrompt(content: string): string {
   const normalized = content.replace(/\u200b/gu, "").trim();
   const withoutMarkup = normalized
-    .replace(/^(?:<@!?\d+>\s*)+/u, "")
+    .replace(/^(?:<@!?[^>\s]+>\s*)+/u, "")
     .trim();
   if (withoutMarkup !== normalized) return withoutMarkup;
   return normalized.replace(/^@\S+(?:\s+|$)/u, "").trim();
@@ -690,7 +731,8 @@ export function createAiAgentPlugin(
     },
     setup(context) {
       const allowedGroupIds = new Set(context.config.allowedGroupIds);
-      const activeGroups = new Set<string>();
+      const activeGroupRequests = new Map<string, number>();
+      let activeRequestCount = 0;
       const recentMessages = new Map<string, RecentChatMessage[]>();
       const random = dependencies.random ?? Math.random;
       let responder: AiAgentResponder | undefined;
@@ -706,6 +748,23 @@ export function createAiAgentPlugin(
           dependencies.createSpontaneousResponder?.(context.config) ??
           createSpontaneousTextResponder(context.config);
         return spontaneousResponder;
+      };
+      const isAtConcurrencyLimit = (conversationId: string) =>
+        activeRequestCount >= context.config.maxConcurrentRequests ||
+        (activeGroupRequests.get(conversationId) ?? 0) >=
+          context.config.maxConcurrentRequestsPerGroup;
+      const acquireRequestSlot = (conversationId: string) => {
+        activeRequestCount += 1;
+        activeGroupRequests.set(
+          conversationId,
+          (activeGroupRequests.get(conversationId) ?? 0) + 1
+        );
+      };
+      const releaseRequestSlot = (conversationId: string) => {
+        activeRequestCount -= 1;
+        const remaining = (activeGroupRequests.get(conversationId) ?? 1) - 1;
+        if (remaining === 0) activeGroupRequests.delete(conversationId);
+        else activeGroupRequests.set(conversationId, remaining);
       };
       const respond = async (
         message: IncomingMessage,
@@ -737,15 +796,12 @@ export function createAiAgentPlugin(
           return;
         }
 
-        if (
-          activeGroups.has(message.conversationId) ||
-          activeGroups.size >= context.config.maxConcurrentRequests
-        ) {
+        if (isAtConcurrencyLimit(message.conversationId)) {
           await reply("AI 助手正忙，请稍后再试。");
           return;
         }
 
-        activeGroups.add(message.conversationId);
+        acquireRequestSlot(message.conversationId);
         try {
           if (context.config.dailyRequestLimitPerGroup > 0) {
             const today = new Date().toISOString().slice(0, 10);
@@ -773,11 +829,15 @@ export function createAiAgentPlugin(
           }
 
           let output: string;
+          let diagnostic: AiAgentGenerationDiagnostic | undefined;
           try {
             output = limitOutput(
               await getResponder().generate(prompt, {
                 signal: context.signal,
-                timeoutMs: context.config.timeoutMs
+                timeoutMs: context.config.timeoutMs,
+                onDiagnostic(value) {
+                  diagnostic = value;
+                }
               }),
               context.config.maxOutputChars
             );
@@ -792,6 +852,13 @@ export function createAiAgentPlugin(
             );
             await reply(failure.message);
             return;
+          }
+
+          if (!output) {
+            context.logger.warn(
+              { diagnostic },
+              "AI agent returned empty output"
+            );
           }
 
           try {
@@ -810,7 +877,7 @@ export function createAiAgentPlugin(
             await reply(failure.message);
           }
         } finally {
-          activeGroups.delete(message.conversationId);
+          releaseRequestSlot(message.conversationId);
         }
       };
 
@@ -853,15 +920,14 @@ export function createAiAgentPlugin(
             !eligible ||
             context.config.spontaneousReplyProbability === 0 ||
             random() >= context.config.spontaneousReplyProbability ||
-            activeGroups.has(message.conversationId) ||
-            activeGroups.size >= context.config.maxConcurrentRequests
+            isAtConcurrencyLimit(message.conversationId)
           ) {
             await next();
             return;
           }
 
           middleware.handled = true;
-          activeGroups.add(message.conversationId);
+          acquireRequestSlot(message.conversationId);
           try {
             let output: string;
             try {
@@ -899,7 +965,7 @@ export function createAiAgentPlugin(
               );
             }
           } finally {
-            activeGroups.delete(message.conversationId);
+            releaseRequestSlot(message.conversationId);
           }
         },
         { priority: 1_100 }

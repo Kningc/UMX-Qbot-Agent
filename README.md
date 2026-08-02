@@ -47,6 +47,28 @@ dependency，由 qq-bot 宿主提供。
 
 配置中的 `secrets` 只保存环境变量名，不能写入真实密钥。示例中的群号也是占位符。
 
+## 独立生产部署
+
+插件拥有自己的 release、提交和回滚边界，不需要修改或提交 `qq-bot` 仓库。
+生产插件位于 `/home/kningc/apps/qbot-agent`，宿主的共享插件清单只指向稳定入口
+`/home/kningc/apps/qbot-agent/current/dist/index.js`。发布时会在服务器独立安装依赖、
+构建插件、原子切换 `current`，再重启宿主并检查 Gateway/OpenAPI；失败会恢复插件
+软链和共享清单。
+
+首次使用时复制本地部署配置（该文件已被 Git 忽略）：
+
+```bash
+cp deploy/deploy.env.example .deploy.env
+```
+
+填写 SSH、插件根目录和宿主根目录后执行：
+
+```bash
+corepack pnpm deploy:production
+```
+
+发布脚本要求当前插件仓库工作区干净，并只用本仓库的 `git archive` 生成 release。
+
 ## 当前高额度配置
 
 - 模型推理强度：medium（可配置为 low / medium / high）
@@ -54,6 +76,7 @@ dependency，由 qq-bot 宿主提供。
 - 输入/输出字符：8000 / 8000
 - 最大模型输出：8192 tokens
 - 总超时：240 秒
+- 单群并发：3；全局并发：4
 - 工具循环：6 步
 - 搜索结果：10 条
 - 冷却：0

@@ -17,6 +17,7 @@
         "timeoutMs": 240000,
         "dailyRequestLimitPerGroup": 0,
         "maxConcurrentRequests": 4,
+        "maxConcurrentRequestsPerGroup": 3,
         "maxToolSteps": 6,
         "cooldownMs": 0,
         "webSearchMaxResults": 10

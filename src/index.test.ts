@@ -17,13 +17,17 @@ import {
   extractMentionPrompt,
   formatAgentReply,
   markdownToPlainText,
-  toWebResponse
+  toWebResponse,
+  type AiAgentResponder
 } from "./index.js";
 
 class TestLogger implements Logger {
+  public readonly warnings: unknown[][] = [];
   public debug(): void {}
   public info(): void {}
-  public warn(): void {}
+  public warn(...args: unknown[]): void {
+    this.warnings.push(args);
+  }
   public error(): void {}
   public child(): Logger {
     return this;
@@ -117,7 +121,7 @@ describe("ai-agent plugin", () => {
   });
 
   it("extracts text following common QQ bot mention formats", () => {
-    expect(extractMentionPrompt("<@!123456> \u200b 你好")).toBe("你好");
+    expect(extractMentionPrompt("<@!bot-openid_123> \u200b 你好")).toBe("你好");
     expect(extractMentionPrompt("@UMX_bot 你好")).toBe("你好");
     expect(extractMentionPrompt("你好")).toBe("你好");
     expect(extractMentionPrompt("@UMX_bot")).toBe("");
@@ -247,6 +251,59 @@ describe("ai-agent plugin", () => {
       text: "safe answer",
       markdown: "safe answer"
     });
+    await bot.stop();
+  });
+
+  it("logs generation diagnostics when the model returns empty output", async () => {
+    const diagnostic = {
+      finishReason: "tool-calls",
+      rawFinishReason: "tool_calls",
+      stepCount: 3,
+      maxToolSteps: 3,
+      lastStepHasToolCalls: true,
+      steps: [
+        {
+          stepNumber: 2,
+          finishReason: "tool-calls",
+          rawFinishReason: "tool_calls",
+          textLength: 0,
+          toolNames: ["web_search"]
+        }
+      ],
+      usage: { totalTokens: 123 },
+      providerMetadata: { provider: { requestId: "request-1" } }
+    };
+    const generate = vi.fn(
+      async (
+        _prompt: string,
+        options: Parameters<AiAgentResponder["generate"]>[1]
+      ) => {
+        options.onDiagnostic?.(diagnostic);
+        return "";
+      }
+    );
+    const adapter = new TestAdapter();
+    const logger = new TestLogger();
+    const bot = new BotKernel({ adapter, logger });
+    await bot.load(
+      createAiAgentPlugin({ createResponder: () => ({ generate }) }),
+      { config }
+    );
+    await bot.start();
+
+    await adapter.receive(
+      "@UMX_bot 黑流树海特种一抓是谁",
+      "group",
+      "allowed-group",
+      "user-1",
+      true
+    );
+
+    expect(adapter.sent.at(-1)?.content).toBe("模型没有返回可显示的内容。");
+    expect(logger.warnings).toContainEqual([
+      { diagnostic },
+      "AI agent returned empty output"
+    ]);
     await bot.stop();
   });
 
@@ -414,6 +471,50 @@ describe("ai-agent plugin", () => {
     await adapter.receive("/ai second", "group", "allowed-group", "same-user");
 
     expect(generate).toHaveBeenCalledTimes(2);
+    await bot.stop();
+  });
+
+  it("allows three concurrent requests per group and rejects the fourth", async () => {
+    const resolvers: Array<(value: string) => void> = [];
+    const generate = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          resolvers.push(resolve);
+        })
+    );
+    const adapter = new TestAdapter();
+    const bot = new BotKernel({ adapter, logger: new TestLogger() });
+    await bot.load(
+      createAiAgentPlugin({ createResponder: () => ({ generate }) }),
+      {
+        config: {
+          ...config,
+          maxConcurrentRequests: 4,
+          maxConcurrentRequestsPerGroup: 3,
+          dailyRequestLimitPerGroup: 0
+        }
+      }
+    );
+    await bot.start();
+
+    const requests = [1, 2, 3, 4].map((index) =>
+      adapter.receive(
+        `/ai concurrent ${index}`,
+        "group",
+        "allowed-group",
+        `user-${index}`
+      )
+    );
+    await vi.waitFor(() => expect(generate).toHaveBeenCalledTimes(3));
+    expect(adapter.sent.map((message) => message.content)).toContain(
+      "AI 助手正忙，请稍后再试。"
+    );
+
+    for (const resolve of resolvers) resolve("answer");
+    await Promise.all(requests);
+
+    expect(generate).toHaveBeenCalledTimes(3);
+    expect(adapter.sent).toHaveLength(4);
     await bot.stop();
   });
 });

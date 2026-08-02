@@ -6,5 +6,6 @@ coverage/
 *.tgz
 !vendor/*.tgz
 .env
+.deploy.env
 *.log
 .DS_Store

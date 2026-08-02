@@ -26,6 +26,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "check": "pnpm typecheck && pnpm test && pnpm pack:check",
+    "deploy:production": "sh deploy/release.sh",
     "pack:check": "pnpm build && npm pack --dry-run --cache .cache/npm",
     "test": "vitest run",
     "test:watch": "vitest",
