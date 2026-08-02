@@ -2,7 +2,7 @@
   "allowedGroupIds": ["REPLACE_WITH_GROUP_ID"],
   "baseURL": "https://api.llm.ustc.edu.cn/v1",
   "model": "glm-5.2",
-  "reasoningEffort": "high",
+  "reasoningEffort": "medium",
   "proxyUrl": "socks5h://127.0.0.1:1080",
   "maxInputChars": 8000,
   "maxOutputChars": 8000,
