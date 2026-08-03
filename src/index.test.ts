@@ -14,9 +14,11 @@ import {
   classifyAiAgentFailure,
   createAiAgentPlugin,
   evaluateExpression,
+  extractWebpageText,
   extractMentionPrompt,
   formatAgentReply,
   markdownToPlainText,
+  normalizePublicWebUrl,
   prepareFinalAnswerStep,
   toWebResponse,
   type AiAgentResponder
@@ -126,6 +128,49 @@ describe("ai-agent plugin", () => {
     expect(extractMentionPrompt("@UMX_bot 你好")).toBe("你好");
     expect(extractMentionPrompt("你好")).toBe("你好");
     expect(extractMentionPrompt("@UMX_bot")).toBe("");
+  });
+
+  it("accepts only public standard-port HTTPS webpage URLs", () => {
+    expect(normalizePublicWebUrl("https://example.com/path#section")).toBe(
+      "https://example.com/path"
+    );
+    for (const url of [
+      "http://example.com",
+      "https://user:password@example.com",
+      "https://example.com:8443",
+      "https://localhost/page",
+      "https://127.0.0.1/page",
+      "https://10.0.0.1/page",
+      "https://169.254.169.254/latest/meta-data",
+      "https://[::1]/page"
+    ]) {
+      expect(() => normalizePublicWebUrl(url)).toThrow();
+    }
+  });
+
+  it("extracts bounded readable text from HTML webpages", () => {
+    const extracted = extractWebpageText(`
+      <html>
+        <head>
+          <title>示例 &amp; 页面</title>
+          <style>.hidden { display: none }</style>
+          <script>alert("ignore")</script>
+        </head>
+        <body><h1>标题</h1><p>第一段&nbsp;正文。</p></body>
+      </html>
+    `);
+    expect(extracted).toMatchObject({
+      title: "示例 & 页面",
+      truncated: false
+    });
+    expect(extracted.content).toContain("标题\n第一段 正文。");
+    expect(extracted.content).not.toContain("alert");
+    expect(extractWebpageText(`<p>${"字".repeat(12_001)}</p>`)).toMatchObject(
+      {
+        truncated: true,
+        content: "字".repeat(12_000)
+      }
+    );
   });
 
   it("reserves the final tool-loop step for a text answer", () => {
