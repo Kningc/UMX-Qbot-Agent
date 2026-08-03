@@ -14,6 +14,7 @@ import {
   classifyAiAgentFailure,
   createAiAgentPlugin,
   evaluateExpression,
+  executeRestrictedJavaScript,
   extractWebpageText,
   extractMentionPrompt,
   formatAgentReply,
@@ -117,6 +118,91 @@ describe("ai-agent plugin", () => {
     expect(evaluateExpression("2 ^ -2")).toBe(0.25);
     expect(() => evaluateExpression("1 / 0")).toThrow("不能除以零");
     expect(() => evaluateExpression("process.exit()")).toThrow();
+  });
+
+  it("executes pure JavaScript with JSON input in an isolated runtime", async () => {
+    await expect(
+      executeRestrictedJavaScript(
+        [
+          'console.log("items", input.length);',
+          "const total = input.reduce((sum, value) => sum + value, 0);",
+          'console.warn("total", total);',
+          "return { total };"
+        ].join("\n"),
+        [3, 5, 8],
+        { timeoutMs: 300, memoryMb: 8 }
+      )
+    ).resolves.toMatchObject({
+      result: { total: 16 },
+      resultType: "object",
+      logs: [
+        { level: "log", text: "items 3" },
+        { level: "warn", text: "total 16" }
+      ]
+    });
+  });
+
+  it("bounds JavaScript console output and validates direct limits", async () => {
+    const output = await executeRestrictedJavaScript(
+      [
+        "for (let index = 0; index < 30; index += 1) {",
+        '  console.log(index, "x".repeat(1_000));',
+        "}",
+        'return "done";'
+      ].join("\n"),
+      null,
+      { timeoutMs: 300, memoryMb: 8 }
+    );
+
+    expect(output.logs).toHaveLength(20);
+    expect(output.logs[0]?.text.length).toBe(500);
+    await expect(
+      executeRestrictedJavaScript("return 1;", null, {
+        timeoutMs: 1_001,
+        memoryMb: 8
+      })
+    ).rejects.toThrow("50 到 1000");
+    await expect(
+      executeRestrictedJavaScript("return 1;", null, {
+        timeoutMs: 300,
+        memoryMb: 17
+      })
+    ).rejects.toThrow("4 到 16");
+  });
+
+  it("does not expose Node, network or module capabilities to JavaScript", async () => {
+    for (const capability of [
+      "process",
+      "require",
+      "fetch",
+      "setTimeout",
+      "WebSocket"
+    ]) {
+      await expect(
+        executeRestrictedJavaScript(
+          "return typeof " + capability + ";",
+          null,
+          { timeoutMs: 300, memoryMb: 8 }
+        )
+      ).resolves.toMatchObject({
+        result: "undefined"
+      });
+    }
+  });
+
+  it("interrupts runaway JavaScript and bounds returned data", async () => {
+    await expect(
+      executeRestrictedJavaScript("while (true) {}", null, {
+        timeoutMs: 50,
+        memoryMb: 8
+      })
+    ).rejects.toThrow("超过 50 毫秒");
+    await expect(
+      executeRestrictedJavaScript('return "x".repeat(20_000);', null, {
+        timeoutMs: 300,
+        memoryMb: 8
+      })
+    ).rejects.toThrow("返回结果过大");
   });
 
   it("sends model output as QQ markdown with a readable text fallback", () => {
@@ -508,6 +594,9 @@ describe("ai-agent plugin", () => {
     ).toThrow();
     expect(plugin.configuration?.parse(config)).toMatchObject({
       reasoningEffort: "medium",
+      enableJavaScriptTool: true,
+      javascriptTimeoutMs: 300,
+      javascriptMemoryMb: 8,
       spontaneousReplyProbability: 0,
       spontaneousModel: "deepseek-v4-flash-ascend1"
     });
@@ -521,6 +610,12 @@ describe("ai-agent plugin", () => {
     ).toMatchObject({ spontaneousReplyProbability: 0.05 });
     expect(() =>
       plugin.configuration?.parse({ ...config, reasoningEffort: "extreme" })
+    ).toThrow();
+    expect(() =>
+      plugin.configuration?.parse({ ...config, javascriptMemoryMb: 64 })
+    ).toThrow();
+    expect(() =>
+      plugin.configuration?.parse({ ...config, javascriptTimeoutMs: 1_001 })
     ).toThrow();
     expect(
       plugin.configuration?.parse({

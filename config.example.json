@@ -14,6 +14,9 @@
   "maxConcurrentRequests": 4,
   "maxConcurrentRequestsPerGroup": 3,
   "maxToolSteps": 6,
+  "enableJavaScriptTool": true,
+  "javascriptTimeoutMs": 300,
+  "javascriptMemoryMb": 8,
   "cooldownMs": 0,
   "webSearchMaxResults": 10
 }
