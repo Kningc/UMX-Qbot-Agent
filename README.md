@@ -74,8 +74,8 @@ corepack pnpm deploy:production
 - 模型推理强度：medium（可配置为 low / medium / high）
 - 自发回复概率：0.05；模型：deepseek-v4-flash-ascend1
 - 输入/输出字符：8000 / 8000
-- 最大模型输出：8192 tokens
-- 总超时：240 秒
+- 最大模型输出：16384 tokens
+- 总超时：300 秒
 - 单群并发：3；全局并发：4
 - 工具循环：6 步
 - 搜索结果：10 条

@@ -418,6 +418,16 @@ describe("ai-agent plugin", () => {
       webSearchApiKey: "search-key",
       webSearchMaxResults: 5
     });
+    expect(
+      plugin.configuration?.parse({
+        ...config,
+        maxOutputTokens: 16_384,
+        timeoutMs: 300_000
+      })
+    ).toMatchObject({
+      maxOutputTokens: 16_384,
+      timeoutMs: 300_000
+    });
   });
 
   it("enforces the persistent daily request limit per group", async () => {

@@ -27,6 +27,11 @@ if (candidates.length !== 1) {
 }
 candidates[0].specifier = nextSpecifier;
 candidates[0].enabled = true;
+candidates[0].config = {
+  ...candidates[0].config,
+  maxOutputTokens: 16_384,
+  timeoutMs: 300_000
+};
 
 const mode = (await stat(manifestPath)).mode;
 const temporaryPath = join(
