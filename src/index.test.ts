@@ -16,6 +16,7 @@ import {
   buildGroupAwarePrompt,
   collectRememberedFacts,
   createAiAgentPlugin,
+  createChatHistorySnapshot,
   createToolLoopResponder,
   evaluateExpression,
   executeRestrictedJavaScript,
@@ -26,6 +27,7 @@ import {
   markdownToPlainText,
   normalizePublicWebUrl,
   prepareFinalAnswerStep,
+  readChatHistorySnapshot,
   selectActiveTools,
   toWebResponse,
   type AiAgentResponder
@@ -167,8 +169,8 @@ describe("ai-agent plugin", () => {
             type: "function_call",
             id: "fc-1",
             call_id: "call-1",
-            name: "calculator",
-            arguments: JSON.stringify({ expression: "2 + 2" })
+            name: "read_chat_history",
+            arguments: JSON.stringify({ offsetFromNewest: 0, limit: 20 })
           }
         ]);
       }
@@ -200,7 +202,11 @@ describe("ai-agent plugin", () => {
         "计算 2 + 2",
         {
           signal: new AbortController().signal,
-          timeoutMs: 5_000
+          timeoutMs: 5_000,
+          chatHistorySnapshot: createChatHistorySnapshot(
+            [{ author: "群友", content: "前一条消息" }],
+            "2026-08-07T00:00:00.000Z"
+          )
         }
       );
 
@@ -211,19 +217,20 @@ describe("ai-agent plugin", () => {
         store: false
       });
       expect(requestBodies[0]?.tools).toEqual([
-        expect.objectContaining({ name: "calculator" })
+        expect.objectContaining({ name: "calculator" }),
+        expect.objectContaining({ name: "read_chat_history" })
       ]);
       expect(requestBodies[1]?.input).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
             type: "function_call",
             call_id: "call-1",
-            name: "calculator"
+            name: "read_chat_history"
           }),
           expect.objectContaining({
             type: "function_call_output",
             call_id: "call-1",
-            output: expect.stringContaining('"result":4')
+            output: expect.stringContaining('"content":"前一条消息"')
           })
         ])
       );
@@ -775,8 +782,8 @@ describe("ai-agent plugin", () => {
     await bot.stop();
   });
 
-  it("occasionally replies in plain text using the previous 20 messages", async () => {
-    const randomValues = [...Array.from({ length: 21 }, () => 1), 0];
+  it("occasionally replies in plain text using the previous 30 messages", async () => {
+    const randomValues = [...Array.from({ length: 31 }, () => 1), 0];
     const generate = vi.fn(async (_prompt: string) => "  哈哈\n确实  ");
     const adapter = new TestAdapter();
     const bot = new BotKernel({ adapter, logger: new TestLogger() });
@@ -796,7 +803,7 @@ describe("ai-agent plugin", () => {
     );
     await bot.start();
 
-    for (let index = 1; index <= 21; index += 1) {
+    for (let index = 1; index <= 31; index += 1) {
       await adapter.receive(`消息 ${index}`, "group", "allowed-group");
     }
     await adapter.receive("目标消息", "group", "allowed-group");
@@ -804,7 +811,7 @@ describe("ai-agent plugin", () => {
     expect(generate).toHaveBeenCalledOnce();
     const prompt = generate.mock.calls[0]?.[0] ?? "";
     expect(prompt).toContain("1. 群友：消息 2");
-    expect(prompt).toContain("20. 群友：消息 21");
+    expect(prompt).toContain("30. 群友：消息 31");
     expect(prompt).not.toContain("群友：消息 1\n");
     expect(prompt).toContain("目标消息：\n群友：目标消息");
     expect(generate).toHaveBeenCalledWith(
@@ -813,6 +820,64 @@ describe("ai-agent plugin", () => {
     );
     expect(adapter.sent.at(-1)?.content).toBe("哈哈 确实");
     await bot.stop();
+  });
+
+  it("freezes a 100-message snapshot as soon as a mentioned request starts", async () => {
+    let capturedSnapshot: Parameters<AiAgentResponder["generate"]>[1]["chatHistorySnapshot"];
+    const adapter = new TestAdapter();
+    const bot = new BotKernel({ adapter, logger: new TestLogger() });
+    await bot.load(
+      createAiAgentPlugin({
+        createResponder: () => ({
+          async generate(_prompt, options) {
+            capturedSnapshot = options.chatHistorySnapshot;
+            return "收到";
+          }
+        })
+      }),
+      { config }
+    );
+    await bot.start();
+
+    for (let index = 1; index <= 100; index += 1) {
+      await adapter.receive(`消息 ${index}`, "group", "allowed-group");
+    }
+    await adapter.receive(
+      "@UMX_bot 看看刚才聊了什么",
+      "group",
+      "allowed-group",
+      "user-1",
+      true
+    );
+
+    expect(capturedSnapshot?.messages).toHaveLength(100);
+    expect(capturedSnapshot?.messages[0]?.content).toBe("消息 2");
+    expect(capturedSnapshot?.messages.at(-1)?.content).toBe(
+      "@UMX_bot 看看刚才聊了什么"
+    );
+    expect(Object.isFrozen(capturedSnapshot)).toBe(true);
+    expect(Object.isFrozen(capturedSnapshot?.messages)).toBe(true);
+    await bot.stop();
+  });
+
+  it("pages backward through a frozen chat-history snapshot", () => {
+    const snapshot = createChatHistorySnapshot(
+      Array.from({ length: 45 }, (_, index) => ({
+        author: "群友",
+        content: `消息 ${index + 1}`
+      })),
+      "2026-08-07T00:00:00.000Z"
+    );
+
+    const latest = readChatHistorySnapshot(snapshot, 0, 20);
+    expect(latest.messages[0]).toMatchObject({ position: 26, content: "消息 26" });
+    expect(latest.messages.at(-1)).toMatchObject({ position: 45, content: "消息 45" });
+    expect(latest.nextOffsetFromNewest).toBe(20);
+
+    const older = readChatHistorySnapshot(snapshot, 20, 20);
+    expect(older.messages[0]).toMatchObject({ position: 6, content: "消息 6" });
+    expect(older.messages.at(-1)).toMatchObject({ position: 25, content: "消息 25" });
+    expect(older.hasOlder).toBe(true);
   });
 
   it("validates the allowlist and HTTPS model endpoint", () => {
