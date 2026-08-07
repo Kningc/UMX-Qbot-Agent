@@ -33,7 +33,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@ai-sdk/openai-compatible": "^3.0.18",
+    "@ai-sdk/openai": "^4.0.34",
     "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
     "@tavily/core": "^0.7.6",
     "ai": "^7.0.44",

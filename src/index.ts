@@ -1,4 +1,4 @@
-import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { createOpenAI } from "@ai-sdk/openai";
 import * as RELEASE_SYNC_MODULE from "@jitl/quickjs-wasmfile-release-sync";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
@@ -873,11 +873,11 @@ async function queryWeather(location: string, signal?: AbortSignal) {
   };
 }
 
-function createToolLoopResponder(
+export function createToolLoopResponder(
   config: DeepReadonly<AiAgentConfig>
 ): AiAgentResponder {
-  const provider = createOpenAICompatible({
-    name: "configured-openai-compatible",
+  const provider = createOpenAI({
+    name: "configured-openai-responses",
     apiKey: config.apiKey,
     baseURL: config.baseURL,
     ...(config.proxyUrl ? { fetch: createProxyFetch(config.proxyUrl) } : {})
@@ -889,7 +889,7 @@ function createToolLoopResponder(
       })
     : undefined;
   const agent = new ToolLoopAgent({
-    model: provider(config.model),
+    model: provider.responses(config.model),
     instructions: config.instructions,
     tools: {
       current_time: tool({
@@ -1028,8 +1028,8 @@ function createToolLoopResponder(
     stopWhen: stepCountIs(config.maxToolSteps),
     maxOutputTokens: config.maxOutputTokens,
     providerOptions: {
-      openaiCompatible: {
-        reasoningEffort: config.reasoningEffort
+      openai: {
+        store: false
       }
     },
     maxRetries: 1
@@ -1069,16 +1069,21 @@ function createToolLoopResponder(
 function createSpontaneousTextResponder(
   config: DeepReadonly<AiAgentConfig>
 ): AiAgentResponder {
-  const provider = createOpenAICompatible({
-    name: "configured-openai-compatible",
+  const provider = createOpenAI({
+    name: "configured-openai-responses",
     apiKey: config.apiKey,
     baseURL: config.baseURL,
     ...(config.proxyUrl ? { fetch: createProxyFetch(config.proxyUrl) } : {})
   });
   const agent = new ToolLoopAgent({
-    model: provider(config.spontaneousModel),
+    model: provider.responses(config.spontaneousModel),
     instructions: SPONTANEOUS_INSTRUCTIONS,
     maxOutputTokens: SPONTANEOUS_MAX_OUTPUT_TOKENS,
+    providerOptions: {
+      openai: {
+        store: false
+      }
+    },
     maxRetries: 1
   });
 

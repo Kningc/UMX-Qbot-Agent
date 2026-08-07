@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   classifyAiAgentFailure,
   createAiAgentPlugin,
+  createToolLoopResponder,
   evaluateExpression,
   executeRestrictedJavaScript,
   extractWebpageText,
@@ -111,6 +112,116 @@ describe("ai-agent plugin", () => {
 
     expect(typeof response.body?.getReader).toBe("function");
     expect(await response.json()).toEqual({ ok: true });
+  });
+
+  it("uses Responses API and carries function calls into the next request", async () => {
+    const requestBodies: Array<Record<string, unknown>> = [];
+    const originalFetch = globalThis.fetch;
+    const response = (output: unknown[]) =>
+      new Response(
+        JSON.stringify({
+          id: `resp-${requestBodies.length}`,
+          created_at: 1_786_092_381,
+          error: null,
+          incomplete_details: null,
+          instructions: null,
+          metadata: {},
+          model: "test-model",
+          object: "response",
+          output,
+          parallel_tool_calls: true,
+          temperature: 1,
+          tool_choice: "auto",
+          tools: [],
+          top_p: 1,
+          max_output_tokens: 1_024,
+          previous_response_id: null,
+          reasoning: null,
+          status: "completed",
+          text: { format: { type: "text" } },
+          truncation: "disabled",
+          usage: {
+            input_tokens: 10,
+            input_tokens_details: { cached_tokens: 0 },
+            output_tokens: 2,
+            output_tokens_details: { reasoning_tokens: 0 },
+            total_tokens: 12
+          },
+          store: false
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+
+    globalThis.fetch = vi.fn(async (input, init) => {
+      expect(String(input)).toBe("https://llm.example.test/v1/responses");
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      requestBodies.push(body);
+      if (requestBodies.length === 1) {
+        return response([
+          {
+            type: "function_call",
+            id: "fc-1",
+            call_id: "call-1",
+            name: "calculator",
+            arguments: JSON.stringify({ expression: "2 + 2" })
+          }
+        ]);
+      }
+      return response([
+        {
+          id: "msg-1",
+          content: [
+            {
+              annotations: [],
+              text: "结果是 4。",
+              type: "output_text",
+              logprobs: []
+            }
+          ],
+          role: "assistant",
+          status: "completed",
+          type: "message"
+        }
+      ]);
+    }) as typeof fetch;
+
+    try {
+      const parsedConfig = createAiAgentPlugin().configuration?.parse({
+        ...config,
+        maxToolSteps: 3
+      });
+      if (!parsedConfig) throw new Error("configuration parser unavailable");
+      const result = await createToolLoopResponder(parsedConfig).generate(
+        "计算 2 + 2",
+        {
+          signal: new AbortController().signal,
+          timeoutMs: 5_000
+        }
+      );
+
+      expect(result).toBe("结果是 4。");
+      expect(requestBodies).toHaveLength(2);
+      expect(requestBodies[0]).toMatchObject({
+        model: "test-model",
+        store: false
+      });
+      expect(requestBodies[1]?.input).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "function_call",
+            call_id: "call-1",
+            name: "calculator"
+          }),
+          expect.objectContaining({
+            type: "function_call_output",
+            call_id: "call-1",
+            output: expect.stringContaining('"result":4')
+          })
+        ])
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 
   it("evaluates only bounded arithmetic expressions", () => {
