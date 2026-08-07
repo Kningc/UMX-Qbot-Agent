@@ -8,6 +8,7 @@
 
 - OpenAI Responses 兼容模型接口，当前生产配置使用 DeepSeek V4 Flash Ascend；请求使用无状态模式，不在模型服务端保存群聊生成记录。
 - 当前时间、安全算术、受限 JavaScript、文字统计、Open-Meteo 天气、Tavily 联网搜索和受限公开网页读取。
+- Responses 请求只携带与当前问题相关的工具 schema；普通问答不发送工具，降低兼容后端的延迟。
 - 受限 JavaScript 在独立 QuickJS/WASM 上下文中执行纯计算和 JSON 数据处理，支持有界 console.log/warn/error 调试输出；模型可根据结果修改代码后再次调用，但每次调用不保留状态。
 - QQ 原生 Markdown 输出，并提供纯文本降级。
 - 群内可直接使用 `@机器人 <问题>`，无需添加 `/ai`；单独 `@机器人` 仍显示导航。

@@ -23,6 +23,7 @@ import {
   markdownToPlainText,
   normalizePublicWebUrl,
   prepareFinalAnswerStep,
+  selectActiveTools,
   toWebResponse,
   type AiAgentResponder
 } from "./index.js";
@@ -205,6 +206,9 @@ describe("ai-agent plugin", () => {
         model: "test-model",
         store: false
       });
+      expect(requestBodies[0]?.tools).toEqual([
+        expect.objectContaining({ name: "calculator" })
+      ]);
       expect(requestBodies[1]?.input).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
@@ -222,6 +226,16 @@ describe("ai-agent plugin", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it("routes only prompt-relevant tools to Responses", () => {
+    expect(selectActiveTools("解释一下什么是向量数据库")).toEqual([]);
+    expect(selectActiveTools("计算 23 * 19")).toEqual(["calculator"]);
+    expect(selectActiveTools("上海天气怎么样")).toEqual(["current_weather"]);
+    expect(selectActiveTools("读取 https://example.com/a")).toEqual([
+      "read_webpage"
+    ]);
+    expect(selectActiveTools("搜索今天的 AI 新闻")).toEqual(["web_search"]);
   });
 
   it("evaluates only bounded arithmetic expressions", () => {
