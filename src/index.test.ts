@@ -4,6 +4,7 @@ import type {
   ChatScope,
   IncomingMessage,
   Logger,
+  MemberRole,
   OutgoingMessage,
   SentMessage
 } from "@qq-bot/plugin-sdk";
@@ -12,6 +13,8 @@ import { Response as NodeFetchResponse } from "node-fetch";
 import { describe, expect, it, vi } from "vitest";
 import {
   classifyAiAgentFailure,
+  buildGroupAwarePrompt,
+  collectRememberedFacts,
   createAiAgentPlugin,
   createToolLoopResponder,
   evaluateExpression,
@@ -76,14 +79,15 @@ class TestAdapter implements BotAdapter {
       content: string;
       attachments: Array<{ url: string; filename?: string }>;
       referenceId?: string;
-    }
+    },
+    role: MemberRole = "member"
   ): Promise<void> {
     await this.onMessage?.({
       id: `message-${this.sent.length}`,
       platform: "test",
       scope,
       conversationId,
-      author: { id: authorId, role: "member" },
+      author: { id: authorId, role },
       content,
       attachments: [],
       mentions: [],
@@ -236,6 +240,40 @@ describe("ai-agent plugin", () => {
       "read_webpage"
     ]);
     expect(selectActiveTools("搜索今天的 AI 新闻")).toEqual(["web_search"]);
+    expect(selectActiveTools("记住以后叫我老王")).toEqual([
+      "remember_group_fact"
+    ]);
+    expect(
+      selectActiveTools(
+        buildGroupAwarePrompt("解释一下向量数据库", undefined, [
+          {
+            text: "群友喜欢搜索新闻",
+            createdBy: "model",
+            createdAt: "2026-08-07T00:00:00.000Z"
+          }
+        ])
+      )
+    ).toEqual([]);
+  });
+
+  it("collects unique model-authored memory tool calls", () => {
+    expect(
+      collectRememberedFacts([
+        {
+          toolCalls: [
+            {
+              toolName: "remember_group_fact",
+              input: { text: "  本群项目叫 QBot  " }
+            },
+            {
+              toolName: "remember_group_fact",
+              input: { text: "本群项目叫 QBot" }
+            },
+            { toolName: "calculator", input: { expression: "2+2" } }
+          ]
+        }
+      ])
+    ).toEqual(["本群项目叫 QBot"]);
   });
 
   it("evaluates only bounded arithmetic expressions", () => {
@@ -666,6 +704,74 @@ describe("ai-agent plugin", () => {
     expect(generate.mock.calls[0]?.[0]).toContain(
       "<user_question>\n解释一下\n</user_question>"
     );
+    await bot.stop();
+  });
+
+  it("injects administrator-managed group rules and memories", async () => {
+    const generate = vi.fn(async (_prompt: string) => "收到");
+    const adapter = new TestAdapter();
+    const bot = new BotKernel({ adapter, logger: new TestLogger() });
+    await bot.load(
+      createAiAgentPlugin({ createResponder: () => ({ generate }) }),
+      { config }
+    );
+    await bot.start();
+
+    await adapter.receive(
+      "/agentmd set 回答时先给结论",
+      "group",
+      "allowed-group",
+      "admin-1",
+      false,
+      undefined,
+      "admin"
+    );
+    await adapter.receive(
+      "/memory add 本群项目叫 QBot",
+      "group",
+      "allowed-group",
+      "admin-1",
+      false,
+      undefined,
+      "admin"
+    );
+    await adapter.receive(
+      "@UMX_bot 项目叫什么？",
+      "group",
+      "allowed-group",
+      "user-1",
+      true
+    );
+
+    const prompt = generate.mock.calls.at(-1)?.[0] ?? "";
+    expect(prompt).toContain("<host_group_context_json>");
+    expect(prompt).toContain('"agentMarkdown":"回答时先给结论"');
+    expect(prompt).toContain('"memories":["本群项目叫 QBot"]');
+    expect(prompt).toContain("项目叫什么？");
+    await bot.stop();
+  });
+
+  it("persists facts selected by the model for later group turns", async () => {
+    let callCount = 0;
+    const prompts: string[] = [];
+    const generate: AiAgentResponder["generate"] = async (prompt, options) => {
+      prompts.push(prompt);
+      callCount += 1;
+      if (callCount === 1) await options.remember?.("群友希望被称为老王");
+      return "好的";
+    };
+    const adapter = new TestAdapter();
+    const bot = new BotKernel({ adapter, logger: new TestLogger() });
+    await bot.load(
+      createAiAgentPlugin({ createResponder: () => ({ generate }) }),
+      { config }
+    );
+    await bot.start();
+
+    await adapter.receive("@UMX_bot 记住以后叫我老王", "group", "allowed-group", "user-1", true);
+    await adapter.receive("@UMX_bot 我该怎么称呼？", "group", "allowed-group", "user-1", true);
+
+    expect(prompts[1]).toContain('"memories":["群友希望被称为老王"]');
     await bot.stop();
   });
 
