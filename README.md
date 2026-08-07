@@ -6,7 +6,7 @@
 
 ## 能力与边界
 
-- OpenAI 兼容模型接口，当前生产配置使用 GLM-5.2。
+- OpenAI 兼容模型接口，当前生产配置使用 DeepSeek V4 Flash Ascend。
 - 当前时间、安全算术、受限 JavaScript、文字统计、Open-Meteo 天气、Tavily 联网搜索和受限公开网页读取。
 - 受限 JavaScript 在独立 QuickJS/WASM 上下文中执行纯计算和 JSON 数据处理，支持有界 console.log/warn/error 调试输出；模型可根据结果修改代码后再次调用，但每次调用不保留状态。
 - QQ 原生 Markdown 输出，并提供纯文本降级。
@@ -75,7 +75,8 @@ corepack pnpm deploy:production
 ## 当前高额度配置
 
 - 模型推理强度：medium（可配置为 low / medium / high）
-- 自发回复概率：0.05；模型：deepseek-v4-flash-ascend1
+- @ 主回复模型：deepseek-v4-flash-ascend
+- 自发回复概率：0.05；模型：deepseek-v4-flash-ascend
 - 输入/输出字符：8000 / 8000
 - 最大模型输出：16384 tokens
 - 总超时：300 秒

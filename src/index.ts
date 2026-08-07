@@ -42,6 +42,7 @@ const SPONTANEOUS_INSTRUCTIONS = [
   "只输出纯文本回复，不使用 Markdown，不解释你的任务，不添加称呼前缀。"
 ].join("\n");
 
+const DEFAULT_MODEL = "deepseek-v4-flash-ascend";
 const SPONTANEOUS_HISTORY_SIZE = 20;
 const SPONTANEOUS_MAX_MESSAGE_CHARS = 500;
 const SPONTANEOUS_MAX_OUTPUT_CHARS = 160;
@@ -75,14 +76,14 @@ const configSchema = z
       message: "baseURL must use HTTPS"
     }),
     apiKey: z.string().trim().min(1),
-    model: z.string().trim().min(1),
+    model: z.string().trim().min(1).default(DEFAULT_MODEL),
     reasoningEffort: z.enum(["low", "medium", "high"]).default("medium"),
     spontaneousReplyProbability: z.number().min(0).max(1).default(0.05),
     spontaneousModel: z
       .string()
       .trim()
       .min(1)
-      .default("deepseek-v4-flash-ascend1"),
+      .default(DEFAULT_MODEL),
     webSearchApiKey: z.string().trim().min(1).optional(),
     webSearchMaxResults: z.int().min(1).max(10).default(5),
     enableJavaScriptTool: z.boolean().default(true),

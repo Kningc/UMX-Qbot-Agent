@@ -554,7 +554,7 @@ describe("ai-agent plugin", () => {
         random: () => randomValues.shift() ?? 1,
         createSpontaneousResponder: (parsedConfig) => {
           expect(parsedConfig.spontaneousModel).toBe(
-            "deepseek-v4-flash-ascend1"
+            "deepseek-v4-flash-ascend"
           );
           return { generate };
         }
@@ -598,16 +598,19 @@ describe("ai-agent plugin", () => {
       javascriptTimeoutMs: 300,
       javascriptMemoryMb: 8,
       spontaneousReplyProbability: 0,
-      spontaneousModel: "deepseek-v4-flash-ascend1"
+      model: "test-model",
+      spontaneousModel: "deepseek-v4-flash-ascend"
     });
     expect(
       plugin.configuration?.parse({
         allowedGroupIds: ["allowed-group"],
         baseURL: "https://llm.example.test/v1",
-        apiKey: "test-key",
-        model: "test-model"
+        apiKey: "test-key"
       })
-    ).toMatchObject({ spontaneousReplyProbability: 0.05 });
+    ).toMatchObject({
+      model: "deepseek-v4-flash-ascend",
+      spontaneousReplyProbability: 0.05
+    });
     expect(() =>
       plugin.configuration?.parse({ ...config, reasoningEffort: "extreme" })
     ).toThrow();
