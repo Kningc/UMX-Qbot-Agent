@@ -28,15 +28,17 @@ import {
   normalizePublicWebUrl,
   prepareFinalAnswerStep,
   readChatHistorySnapshot,
-  selectActiveTools,
   toWebResponse,
   type AiAgentResponder
 } from "./index.js";
 
 class TestLogger implements Logger {
+  public readonly infos: unknown[][] = [];
   public readonly warnings: unknown[][] = [];
   public debug(): void {}
-  public info(): void {}
+  public info(...args: unknown[]): void {
+    this.infos.push(args);
+  }
   public warn(...args: unknown[]): void {
     this.warnings.push(args);
   }
@@ -217,7 +219,13 @@ describe("ai-agent plugin", () => {
         store: false
       });
       expect(requestBodies[0]?.tools).toEqual([
+        expect.objectContaining({ name: "current_time" }),
         expect.objectContaining({ name: "calculator" }),
+        expect.objectContaining({ name: "javascript" }),
+        expect.objectContaining({ name: "text_statistics" }),
+        expect.objectContaining({ name: "current_weather" }),
+        expect.objectContaining({ name: "read_webpage" }),
+        expect.objectContaining({ name: "remember_group_fact" }),
         expect.objectContaining({ name: "read_chat_history" })
       ]);
       expect(requestBodies[1]?.input).toEqual(
@@ -237,30 +245,6 @@ describe("ai-agent plugin", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
-  });
-
-  it("routes only prompt-relevant tools to Responses", () => {
-    expect(selectActiveTools("解释一下什么是向量数据库")).toEqual([]);
-    expect(selectActiveTools("计算 23 * 19")).toEqual(["calculator"]);
-    expect(selectActiveTools("上海天气怎么样")).toEqual(["current_weather"]);
-    expect(selectActiveTools("读取 https://example.com/a")).toEqual([
-      "read_webpage"
-    ]);
-    expect(selectActiveTools("搜索今天的 AI 新闻")).toEqual(["web_search"]);
-    expect(selectActiveTools("记住以后叫我老王")).toEqual([
-      "remember_group_fact"
-    ]);
-    expect(
-      selectActiveTools(
-        buildGroupAwarePrompt("解释一下向量数据库", undefined, [
-          {
-            text: "群友喜欢搜索新闻",
-            createdBy: "model",
-            createdAt: "2026-08-07T00:00:00.000Z"
-          }
-        ])
-      )
-    ).toEqual([]);
   });
 
   it("collects unique model-authored memory tool calls", () => {
@@ -576,6 +560,7 @@ describe("ai-agent plugin", () => {
 
   it("logs generation diagnostics when the model returns empty output", async () => {
     const diagnostic = {
+      activeTools: ["calculator", "web_search"],
       finishReason: "tool-calls",
       rawFinishReason: "tool_calls",
       stepCount: 3,
@@ -623,6 +608,10 @@ describe("ai-agent plugin", () => {
     expect(logger.warnings).toContainEqual([
       { diagnostic },
       "AI agent returned empty output"
+    ]);
+    expect(logger.infos).toContainEqual([
+      { diagnostic },
+      "AI agent generation completed"
     ]);
     await bot.stop();
   });

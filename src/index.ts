@@ -175,6 +175,7 @@ export function readChatHistorySnapshot(
 }
 
 export interface AiAgentGenerationDiagnostic {
+  activeTools: string[];
   finishReason: unknown;
   rawFinishReason: unknown;
   stepCount: number;
@@ -281,61 +282,6 @@ export function prepareFinalAnswerStep(
     activeTools: [],
     instructions: `${instructions}\n${FINAL_ANSWER_INSTRUCTION}`
   };
-}
-
-export type AgentToolName =
-  | "current_time"
-  | "calculator"
-  | "javascript"
-  | "text_statistics"
-  | "current_weather"
-  | "read_webpage"
-  | "web_search"
-  | "read_chat_history"
-  | "remember_group_fact";
-
-export function selectActiveTools(prompt: string): AgentToolName[] {
-  const tools = new Set<AgentToolName>();
-  const userPrompt = prompt.includes("</host_group_context_json>")
-    ? (prompt.split("</host_group_context_json>").at(-1) ?? prompt)
-    : prompt;
-  const normalized = userPrompt.toLowerCase();
-  if (/https:\/\//iu.test(userPrompt)) tools.add("read_webpage");
-  if (/(天气|气温|温度|湿度|风速|weather)/iu.test(normalized)) {
-    tools.add("current_weather");
-  }
-  if (/(几点|时间|日期|几号|星期几|time|date)/iu.test(normalized)) {
-    tools.add("current_time");
-  }
-  if (
-    /(计算|算一下|等于多少|calculator|\d\s*[+*/%^]\s*\d)/iu.test(
-      normalized
-    )
-  ) {
-    tools.add("calculator");
-  }
-  if (
-    /(运行|执行|处理).{0,12}(javascript|js|代码|json)|javascript|quickjs/iu.test(
-      normalized
-    )
-  ) {
-    tools.add("javascript");
-  }
-  if (/(字数|字符数|词数|行数|文字统计|text statistics)/iu.test(normalized)) {
-    tools.add("text_statistics");
-  }
-  if (
-    !tools.has("read_webpage") &&
-    /(搜索|搜一下|查一下|联网|最新|新闻|今天.{0,12}(发生|消息|行情)|价格|汇率|股价|来源|资料|总统|总理|search|latest|news)/iu.test(
-      normalized
-    )
-  ) {
-    tools.add("web_search");
-  }
-  if (/(记住|记一下|以后|偏好|喜欢|不喜欢|称呼|叫我|群规|约定|remember)/iu.test(normalized)) {
-    tools.add("remember_group_fact");
-  }
-  return [...tools];
 }
 
 function isPublicIpAddress(hostname: string): boolean {
@@ -1178,24 +1124,12 @@ export function createToolLoopResponder(
         }
       : {})
   };
+  const activeTools = Object.keys(tools) as Array<keyof typeof tools>;
   const agent = new ToolLoopAgent({
     model: provider.responses(config.model),
     instructions: config.instructions,
     tools,
-    prepareCall: (call) => {
-      const activeTools: AgentToolName[] = selectActiveTools(
-        typeof call.prompt === "string" ? call.prompt : ""
-      );
-      if (chatHistorySnapshotContext.getStore()) {
-        activeTools.push("read_chat_history");
-      }
-      return {
-        ...call,
-        activeTools: activeTools.filter(
-          (name): name is keyof typeof tools => name in tools
-        )
-      };
-    },
+    activeTools,
     toolChoice: "auto",
     prepareStep: ({ stepNumber }) =>
       prepareFinalAnswerStep(
@@ -1234,6 +1168,7 @@ export function createToolLoopResponder(
         }
       }
       options.onDiagnostic?.({
+        activeTools: [...activeTools],
         finishReason: result.finishReason,
         rawFinishReason: lastStep?.rawFinishReason,
         stepCount: result.steps.length,
@@ -1578,6 +1513,11 @@ export function createAiAgentPlugin(
             await reply(failure.message);
             return;
           }
+
+          context.logger.info(
+            { diagnostic },
+            "AI agent generation completed"
+          );
 
           if (!output) {
             context.logger.warn(
