@@ -6,7 +6,7 @@
 
 ## 能力与边界
 
-- OpenAI Responses 兼容模型接口，当前生产配置使用 DeepSeek V4 Flash Ascend；请求使用无状态模式，不在模型服务端保存群聊生成记录。
+- OpenAI Responses 兼容模型接口，当前生产配置使用 DeepSeek Flash；请求使用无状态模式，不在模型服务端保存群聊生成记录。
 - 当前时间、安全算术、受限 JavaScript、文字统计、Open-Meteo 天气、Tavily 联网搜索和受限公开网页读取。
 - Responses 请求只携带与当前问题相关的业务工具 schema；群聊请求会额外提供当前快照的聊天记录翻阅工具。
 - 受限 JavaScript 在独立 QuickJS/WASM 上下文中执行纯计算和 JSON 数据处理，支持有界 console.log/warn/error 调试输出；模型可根据结果修改代码后再次调用，但每次调用不保留状态。
@@ -91,8 +91,8 @@ corepack pnpm deploy:production
 ## 当前高额度配置
 
 - 模型推理强度配置保留为 medium 以兼容旧清单；当前 Responses 传输不发送该兼容参数。
-- @ 主回复模型：deepseek-v4-flash-ascend
-- 自发回复概率：0.05；模型：deepseek-v4-flash-ascend
+- @ 主回复模型：deepseek-flash
+- 自发回复概率：0.05；模型：deepseek-flash
 - 输入/输出字符：8000 / 8000
 - 最大模型输出：16384 tokens
 - 总超时：300 秒

@@ -781,7 +781,7 @@ describe("ai-agent plugin", () => {
         random: () => randomValues.shift() ?? 1,
         createSpontaneousResponder: (parsedConfig) => {
           expect(parsedConfig.spontaneousModel).toBe(
-            "deepseek-v4-flash-ascend"
+            "deepseek-flash"
           );
           return { generate };
         }
@@ -884,7 +884,7 @@ describe("ai-agent plugin", () => {
       javascriptMemoryMb: 8,
       spontaneousReplyProbability: 0,
       model: "test-model",
-      spontaneousModel: "deepseek-v4-flash-ascend"
+      spontaneousModel: "deepseek-flash"
     });
     expect(
       plugin.configuration?.parse({
@@ -893,7 +893,7 @@ describe("ai-agent plugin", () => {
         apiKey: "test-key"
       })
     ).toMatchObject({
-      model: "deepseek-v4-flash-ascend",
+      model: "deepseek-flash",
       spontaneousReplyProbability: 0.05
     });
     expect(() =>

@@ -43,7 +43,7 @@ const SPONTANEOUS_INSTRUCTIONS = [
   "只输出纯文本回复，不使用 Markdown，不解释你的任务，不添加称呼前缀。"
 ].join("\n");
 
-const DEFAULT_MODEL = "deepseek-v4-flash-ascend";
+const DEFAULT_MODEL = "deepseek-flash";
 const RECENT_MESSAGE_CACHE_SIZE = 100;
 const SPONTANEOUS_HISTORY_SIZE = 30;
 const CHAT_HISTORY_TOOL_PAGE_SIZE = 20;

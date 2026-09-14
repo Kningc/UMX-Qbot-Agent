@@ -29,8 +29,8 @@ candidates[0].specifier = nextSpecifier;
 candidates[0].enabled = true;
 candidates[0].config = {
   ...candidates[0].config,
-  model: "deepseek-v4-flash-ascend",
-  spontaneousModel: "deepseek-v4-flash-ascend",
+  model: "deepseek-flash",
+  spontaneousModel: "deepseek-flash",
   maxOutputTokens: 16_384,
   timeoutMs: 300_000
 };

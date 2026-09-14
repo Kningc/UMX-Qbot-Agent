@@ -1,9 +1,9 @@
 {
   "allowedGroupIds": ["REPLACE_WITH_GROUP_ID"],
   "baseURL": "https://api.llm.ustc.edu.cn/v1",
-  "model": "deepseek-v4-flash-ascend",
+  "model": "deepseek-flash",
   "reasoningEffort": "medium",
-  "spontaneousModel": "deepseek-v4-flash-ascend",
+  "spontaneousModel": "deepseek-flash",
   "spontaneousReplyProbability": 0.05,
   "proxyUrl": "socks5h://127.0.0.1:1080",
   "maxInputChars": 8000,
