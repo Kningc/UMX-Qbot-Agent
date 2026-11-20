@@ -78,8 +78,26 @@ scp_upload() {
   fi
 }
 
+# Node.js 25+ no longer bundles Corepack; fall back to the exact pnpm version
+# pinned in package.json's packageManager field.
+run_pnpm() {
+  if command -v corepack >/dev/null 2>&1; then
+    corepack pnpm "$@"
+  else
+    PNPM_SPEC="$(node -p 'require("./package.json").packageManager')"
+    case "$PNPM_SPEC" in
+      pnpm@[0-9]*) ;;
+      *)
+        echo "package.json packageManager must pin pnpm@<version>" >&2
+        exit 2
+        ;;
+    esac
+    npx --yes "$PNPM_SPEC" "$@"
+  fi
+}
+
 echo "==> verifying standalone plugin commit $SHORT_COMMIT"
-CI=true corepack pnpm check
+CI=true run_pnpm check
 
 echo "==> packaging standalone plugin release $RELEASE_ID"
 git archive --format=tar HEAD | gzip -9 >"$ARCHIVE"
