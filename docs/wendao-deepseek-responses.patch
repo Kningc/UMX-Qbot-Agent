@@ -1,0 +1,165 @@
+--- a/src/ai/openai-game-ai.ts
++++ b/src/ai/openai-game-ai.ts
+@@ -1,6 +1,6 @@
+ import { withAiTimeout } from "./call-timeout.js";
+-import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+-import { generateText, Output, stepCountIs } from "ai";
++import { createOpenAI } from "@ai-sdk/openai";
++import { generateText, Output, stepCountIs, type LanguageModel } from "ai";
+ import { z } from "zod";
+ import type { GameState, GoalSpec, Resolution, TurnProposal } from "../domain/model.js";
+ import type { DirectedTurn, GameAi, GameInputDecision, NarrativeResult } from "../application/game-ai.js";
+@@ -15,7 +15,7 @@
+ type DeepReadonly<T> = T extends readonly (infer U)[] ? readonly DeepReadonly<U>[] : T extends object ? { readonly [K in keyof T]: DeepReadonly<T[K]> } : T;
+ 
+ const suggestedCommandSchema = z.enum(["/修仙 面板", "/修仙 查询 上次结算", "/疗伤 查看", "/调息", "/探索", "/修炼", "/背包", "/地图"]);
+-const inputDecisionSchema = z.discriminatedUnion("kind", [
++const inputDecisionSchema = z.union([
+   z.object({ kind: z.literal("query"), query: z.enum(["status", "inventory", "map", "quests", "events", "activity", "explain", "advice", "help"]), answer: z.string().trim().min(1).max(500), suggestedCommands: z.array(suggestedCommandSchema).max(4) }).strict(),
+   z.object({ kind: z.literal("action"), goal: goalSpecSchema }).strict(),
+   z.object({ kind: z.literal("clarify"), message: z.string().trim().min(1).max(300) }).strict()
+@@ -55,11 +55,11 @@
+ ].join("\n");
+ 
+ export class OpenAiGameAi implements GameAi {
+-  private readonly model: ReturnType<ReturnType<typeof createOpenAICompatible>>;
++  private readonly model: LanguageModel;
+   private readonly gate: AiCallGate;
+   public constructor(private readonly config: DeepReadonly<WendaoConfig>) {
+-    const provider = createOpenAICompatible({ name: "wendao-openai-compatible", apiKey: config.apiKey, baseURL: config.baseURL, supportsStructuredOutputs: true, ...(config.proxyUrl ? { fetch: createProxyFetch(config.proxyUrl) } : {}) });
+-    this.model = provider(config.model);
++    const provider = createOpenAI({ name: "wendao-openai-responses", apiKey: config.apiKey, baseURL: config.baseURL, ...(config.proxyUrl ? { fetch: createProxyFetch(config.proxyUrl) } : {}) });
++    this.model = provider.responses(config.model);
+     this.gate = new AiCallGate(config.maxConcurrentAiCalls, config.maxAiCallsPerMinute, Date.now, config.maxAiCallsPerPlayerMinute);
+   }
+ 
+@@ -68,7 +68,7 @@
+       model: this.model, system: ROUTER_SYSTEM, prompt: JSON.stringify({ protocolVersion: AI_PROTOCOL_VERSION, ...compileRoutingBootstrap(input.state, input.rawInput, this.config.maxActionChars) }),
+       tools: { getGameContext: { description: "按需读取只读世界上下文。", inputSchema: z.object({ sections: z.array(z.enum(ROUTING_CONTEXT_SECTIONS)).min(1).max(ROUTING_CONTEXT_SECTIONS.length) }).strict(), execute: async ({ sections }) => compileRequestedRoutingContext(input.state, sections) } },
+       stopWhen: stepCountIs(3), output: Output.object({ schema: inputDecisionSchema, name: "GameInputDecision" }), maxOutputTokens: this.config.maxOutputTokens,
+-      abortSignal, maxRetries: 1, providerOptions: { openai: { store: false } }
++      abortSignal, maxRetries: 1, providerOptions: { openai: { store: false, strictJsonSchema: false } }
+     })), signal, input.state.player.id);
+     return result.output;
+   }
+@@ -80,7 +80,7 @@
+     const result = await this.gate.run(() => withAiTimeout(signal, this.config.timeoutMs, (abortSignal) => generateText({
+       model: this.model, system: DIRECTOR_SYSTEM, prompt: JSON.stringify({ protocolVersion: AI_PROTOCOL_VERSION, goal: input.goal, attemptedAction: input.rawInput, references: { player: "$player", currentLocation: "$currentLocation", playerId: input.state.player.id, currentLocationId: input.state.player.locationId }, context, memory: memoryContext }),
+       output: Output.object({ schema: turnProposalSchema, name: "TurnProposal" }), maxOutputTokens: this.config.planMaxOutputTokens,
+-      abortSignal, maxRetries: 1, providerOptions: { openai: { store: false } }
++      abortSignal, maxRetries: 1, providerOptions: { openai: { store: false, strictJsonSchema: false } }
+     })), signal, input.state.player.id);
+     return { proposal: result.output, trace: { retrievalTrace, modelId: this.config.model, modelCallId: result.response.id } };
+   }
+@@ -92,7 +92,7 @@
+       model: this.model, system: DIRECTOR_SYSTEM,
+       prompt: JSON.stringify({ protocolVersion: AI_PROTOCOL_VERSION, task: "只修复被拒绝的操作并返回完整 TurnProposal；保留合法意图，不得争辩审核结果。", goal: input.goal, references: { player: "$player", currentLocation: "$currentLocation", playerId: input.state.player.id, currentLocationId: input.state.player.locationId }, rejectedProposal: input.proposal, rejections: input.rejections, memory: memoryContext }),
+       output: Output.object({ schema: turnProposalSchema, name: "RepairedTurnProposal" }), maxOutputTokens: this.config.repairMaxOutputTokens,
+-      abortSignal, maxRetries: 0, providerOptions: { openai: { store: false } }
++      abortSignal, maxRetries: 0, providerOptions: { openai: { store: false, strictJsonSchema: false } }
+     })), signal, input.state.player.id);
+     return { proposal: result.output, trace: { retrievalTrace, modelId: this.config.model, modelCallId: result.response.id } };
+   }
+@@ -101,7 +101,7 @@
+     const result = await this.gate.run(() => withAiTimeout(signal, this.config.narrationTimeoutMs, (abortSignal) => generateText({
+       model: this.model, system: NARRATOR_SYSTEM, prompt: JSON.stringify({ protocolVersion: AI_PROTOCOL_VERSION, ...compileNarratorContext(input.state, input.rawInput, input.resolution, this.config.maxActionChars) }),
+       output: Output.object({ schema: narrativeSchema, name: "NarrativeResult" }), maxOutputTokens: Math.min(900, this.config.maxOutputTokens), abortSignal,
+-      maxRetries: 1, providerOptions: { openai: { store: false } }
++      maxRetries: 1, providerOptions: { openai: { store: false, strictJsonSchema: false } }
+     })), signal, input.state.player.id);
+     return {
+       segments: result.output.segments.map((segment) => ({ ...segment, text: sanitizeNarrative(segment.text, Math.min(800, this.config.maxNarrativeChars)) })),
+--- a/src/ai/openai-game-ai.test.ts
++++ b/src/ai/openai-game-ai.test.ts
+@@ -23,6 +23,7 @@
+       const { executeGameAction } = await import("../domain/game-engine.js");
+       const resolved = executeGameAction(state, { kind: "cultivate", months: 1, retreat: true }, new SequenceRandomSource([0.5]));
+       await ai.narrate({ rawInput: "修炼", state: resolved.state, resolution: resolved.resolution }, signal);
++      expect(vi.mocked(generateText).mock.calls.every(([args]) => args.providerOptions?.openai?.strictJsonSchema === false)).toBe(true);
+       expect(vi.mocked(generateText).mock.calls.map(([args]) => args.maxOutputTokens)).toEqual([1024, 4096, 6000, 900]);
+       expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([240000, 240000, 240000, 90000]);
+     } finally { timeout.mockRestore(); vi.mocked(generateText).mockReset(); }
+--- a/package.json
++++ b/package.json
+@@ -33,6 +33,7 @@
+     "check": "pnpm typecheck && pnpm test && pnpm pack:check"
+   },
+   "dependencies": {
++    "@ai-sdk/openai": "4.0.34",
+     "@ai-sdk/openai-compatible": "^3.0.18",
+     "ai": "^7.0.44",
+     "node-fetch": "^3.3.2",
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -11,6 +11,9 @@
+ 
+   .:
+     dependencies:
++      '@ai-sdk/openai':
++        specifier: 4.0.34
++        version: 4.0.34(zod@4.5.4)
+       '@ai-sdk/openai-compatible':
+         specifier: ^3.0.18
+         version: 3.0.41(zod@4.5.4)
+@@ -60,12 +63,28 @@
+     peerDependencies:
+       zod: ^3.25.76 || ^4.1.8
+ 
++  '@ai-sdk/openai@4.0.34':
++    resolution: {integrity: sha512-DPGehPPwuTmnWxCDxeWZJgGLn7Lh+QfiiN20tvqnEQMUwCmuadZ3FLlRtTkTpeEa2l+Lsa/sWVkBwShWGjGmKA==}
++    engines: {node: '>=22'}
++    peerDependencies:
++      zod: ^3.25.76 || ^4.1.8
++
++  '@ai-sdk/provider-utils@5.0.23':
++    resolution: {integrity: sha512-mFvAAszenK8Xny3v+4Vntke5IcUkyzjss3gTBOxVWNrSIWmt/FhQ5gCgoJXW7IK11cklRaicMPwOXTnnBtaqFQ==}
++    engines: {node: '>=22'}
++    peerDependencies:
++      zod: ^3.25.76 || ^4.1.8
++
+   '@ai-sdk/provider-utils@5.0.34':
+     resolution: {integrity: sha512-tRBdgRcys/4d8wyQdOdyYScq1AxfMdMd0hIlwolxJKVIbBwXUgClZuQT0VIsz4e7pylY8FE6utYCCZ494UAMJQ==}
+     engines: {node: '>=22'}
+     peerDependencies:
+       zod: ^3.25.76 || ^4.1.8
+ 
++  '@ai-sdk/provider@4.0.6':
++    resolution: {integrity: sha512-YYXjvs8F3q/BdEn9tBDoDuQACotfR7c5foGw/ADsM6iAVC1JabqEjQSkwHv/Kg2vNIr1c2AVHcQb+JYsYk76Qw==}
++    engines: {node: '>=22'}
++
+   '@ai-sdk/provider@4.0.9':
+     resolution: {integrity: sha512-XnGXPWiBIfqjsVEud5pOaVneRByJQOu2sYNwlSVJTPCvakdCDkVuYKKfNuStkIpMUYl7JIkBZGBx+B5YfNeVjA==}
+     engines: {node: '>=22'}
+@@ -735,6 +754,21 @@
+       '@ai-sdk/provider-utils': 5.0.34(zod@4.5.4)
+       zod: 4.5.4
+ 
++  '@ai-sdk/openai@4.0.34(zod@4.5.4)':
++    dependencies:
++      '@ai-sdk/provider': 4.0.6
++      '@ai-sdk/provider-utils': 5.0.23(zod@4.5.4)
++      zod: 4.5.4
++
++  '@ai-sdk/provider-utils@5.0.23(zod@4.5.4)':
++    dependencies:
++      '@ai-sdk/provider': 4.0.6
++      '@standard-schema/spec': 1.1.0
++      '@workflow/serde': 4.1.0
++      eventsource-parser: 3.1.1
++      undici: 7.29.0
++      zod: 4.5.4
++
+   '@ai-sdk/provider-utils@5.0.34(zod@4.5.4)':
+     dependencies:
+       '@ai-sdk/provider': 4.0.9
+@@ -744,6 +778,10 @@
+       undici: 7.29.0
+       zod: 4.5.4
+ 
++  '@ai-sdk/provider@4.0.6':
++    dependencies:
++      json-schema: 0.4.0
++
+   '@ai-sdk/provider@4.0.9':
+     dependencies:
+       json-schema: 0.4.0

@@ -6,30 +6,46 @@
 
 ## 能力与边界
 
-- OpenAI Responses 兼容模型接口，当前生产配置使用 DeepSeek Flash；请求使用无状态模式，不在模型服务端保存群聊生成记录。
+- OpenAI Responses 兼容模型接口，当前生产配置直连 DeepSeek 官方 `https://api.deepseek.com/v1` 的 `deepseek-flash`；请求使用无状态模式，不在模型服务端保存群聊生成记录。
 - 当前时间、安全算术、受限 JavaScript、文字统计、Open-Meteo 天气、Tavily 联网搜索和受限公开网页读取。
-- Responses 请求只携带与当前问题相关的业务工具 schema；群聊请求会额外提供当前快照的聊天记录翻阅工具。
+- 每次 Responses 请求都携带全部已启用工具的 schema（JavaScript 与联网搜索取决于配置），由模型自行选择；工具循环的最后一步禁止再调用工具。
 - 受限 JavaScript 在独立 QuickJS/WASM 上下文中执行纯计算和 JSON 数据处理，支持有界 console.log/warn/error 调试输出；模型可根据结果修改代码后再次调用，但每次调用不保留状态。
 - QQ 原生 Markdown 输出，并提供纯文本降级。
 - 群内可直接使用 `@机器人 <问题>`，无需添加 `/ai`；单独 `@机器人` 仍显示导航。
 - 回复/引用群消息后再询问 AI 时，会自动把被引用文字作为不可信上下文加入问题。
 - 每个群可持久化独立 `AGENT.md` 和最多 20 条长期记忆；群规则与记忆会注入该群后续的 @回复。
 - 模型可在用户明确表达长期偏好、称呼或群内约定时自主追加短记忆；管理员可随时审计和删除，模型不能修改 `AGENT.md`。
+- 本轮只要调用过联网搜索或网页读取，模型提出的记忆写入一律丢弃，防止网页中的注入指令被持久化到后续每次回答。
 - 插件为每个白名单群缓存最近 100 条文字消息；未 @ 的消息可按配置概率触发快速模型，结合目标消息之前的最近 30 条消息生成简短纯文本调侃。
 - @ 或 `ai` 请求启动时会立即冻结当前 100 条缓存的请求级快照；主模型可按需分页调用 `read_chat_history` 翻阅，模型请求结束后快照即过期。
 - 区分超时、模型限流/鉴权、VPN 网络、搜索、QQ 审核与发送错误。
 - 群聊白名单；私聊和未配置群拒绝使用。
 - 每个工具都有固定输入结构，不提供宿主 Shell 或文件访问；QuickJS 不暴露 Node.js、网络、进程、环境变量、模块和定时器，并限制代码、JSON 输入、返回值、内存、栈及执行时间。
-- 网页读取仅允许公开 HTTPS 地址，并限制 DNS、重定向、响应大小、内容类型和超时。
+- 网页读取仅允许公开 HTTPS 地址，并限制重定向、响应大小、内容类型和超时。DNS 在建立连接时解析并校验，实际连接的正是校验过的 IP，可防 DNS 重绑定；地址黑名单覆盖 IANA 全部特殊用途网段。
+- 配置 SOCKS 代理时，网页读取在本机解析域名，代理只收到校验过的 IP（`socks5h` 会被降为 `socks5`）；模型接口仍按原代理方式访问。
 
 ## 开发
 
-要求 Node.js 22 或更高版本，以及 Corepack/pnpm。
+要求 Node.js 22 或更高版本，以及 Corepack/pnpm。Node.js 25 起不再自带 Corepack，可用
+`npx pnpm@10.15.1` 代替下文的 `corepack pnpm`。
 
 ```bash
 corepack pnpm install --frozen-lockfile
 corepack pnpm check
 ```
+
+源码按职责拆分在 `src/` 下：
+
+| 文件 | 职责 |
+|---|---|
+| `index.ts` | 公开 API 与默认插件导出 |
+| `plugin.ts` | 插件装配：白名单、并发、额度、中间件和管理命令 |
+| `responder.ts` | 工具定义、ToolLoopAgent、自发回复模型 |
+| `config.ts` / `constants.ts` | 配置 schema、默认提示词与各项上限 |
+| `network.ts` / `webpage.ts` | 公网地址校验、校验型 DNS、代理 fetch、网页读取 |
+| `sandbox.ts` / `calculator.ts` / `weather.ts` | QuickJS 沙箱、算术解析、天气查询 |
+| `group-context.ts` / `chat-history.ts` | 群规则与记忆注入、引用消息、聊天快照 |
+| `errors.ts` / `format.ts` | 失败分类、Markdown 输出与降级 |
 
 常用命令：
 
@@ -86,11 +102,11 @@ cp deploy/deploy.env.example .deploy.env
 corepack pnpm deploy:production
 ```
 
-发布脚本要求当前插件仓库工作区干净，并只用本仓库的 `git archive` 生成 release。
+发布脚本要求当前插件仓库工作区干净（未跟踪文件也会阻止发布），并只用本仓库的 `git archive` 生成 release。
 
 ## 当前高额度配置
 
-- 模型推理强度配置保留为 medium 以兼容旧清单；当前 Responses 传输不发送该兼容参数。
+- `reasoningEffort` 已弃用：旧清单中的该字段仍能通过校验，但会被丢弃，不影响请求。
 - @ 主回复模型：deepseek-flash
 - 自发回复概率：0.05；模型：deepseek-flash
 - 输入/输出字符：8000 / 8000
@@ -101,7 +117,7 @@ corepack pnpm deploy:production
 - 受限 JavaScript：启用；300 毫秒；8 MB 堆内存
 - 搜索结果：10 条
 - 冷却：0
-- 每日群额度：0（无限）
+- 每日群额度：0（无限）；启用时按北京时间零点重置
 
 ## 历史迁移
 

@@ -9,14 +9,15 @@ import type {
   SentMessage
 } from "@qq-bot/plugin-sdk";
 import { BotKernel } from "@qq-bot/core";
-import { Response as NodeFetchResponse } from "node-fetch";
+import nodeFetch, { Response as NodeFetchResponse } from "node-fetch";
 import { describe, expect, it, vi } from "vitest";
 import {
   classifyAiAgentFailure,
-  buildGroupAwarePrompt,
   collectRememberedFacts,
   createAiAgentPlugin,
   createChatHistorySnapshot,
+  createPublicWebLookup,
+  createWebpageAgent,
   createToolLoopResponder,
   evaluateExpression,
   executeRestrictedJavaScript,
@@ -24,11 +25,13 @@ import {
   extractMentionPrompt,
   formatAgentReply,
   includeQuotedMessageInPrompt,
+  isPublicIpAddress,
   markdownToPlainText,
   normalizePublicWebUrl,
   prepareFinalAnswerStep,
   readChatHistorySnapshot,
   toWebResponse,
+  type AiAgentGenerationDiagnostic,
   type AiAgentResponder
 } from "./index.js";
 
@@ -110,6 +113,50 @@ const config = {
   spontaneousReplyProbability: 0
 };
 
+function responsesApiReply(output: unknown[], sequence = 0): Response {
+  return new Response(
+    JSON.stringify({
+      id: `resp-${sequence}`,
+      created_at: 1_786_092_381,
+      error: null,
+      incomplete_details: null,
+      instructions: null,
+      metadata: {},
+      model: "test-model",
+      object: "response",
+      output,
+      parallel_tool_calls: true,
+      temperature: 1,
+      tool_choice: "auto",
+      tools: [],
+      top_p: 1,
+      max_output_tokens: 1_024,
+      previous_response_id: null,
+      reasoning: null,
+      status: "completed",
+      text: { format: { type: "text" } },
+      truncation: "disabled",
+      usage: {
+        input_tokens: 10,
+        input_tokens_details: { cached_tokens: 0 },
+        output_tokens: 2,
+        output_tokens_details: { reasoning_tokens: 0 },
+        total_tokens: 12
+      },
+      store: false
+    }),
+    { status: 200, headers: { "content-type": "application/json" } }
+  );
+}
+
+const finalTextOutput = (text: string) => ({
+  id: "msg-final",
+  content: [{ annotations: [], text, type: "output_text", logprobs: [] }],
+  role: "assistant",
+  status: "completed",
+  type: "message"
+});
+
 describe("ai-agent plugin", () => {
   it("normalizes node-fetch responses to WHATWG responses for AI SDK", async () => {
     const response = await toWebResponse(
@@ -127,39 +174,7 @@ describe("ai-agent plugin", () => {
     const requestBodies: Array<Record<string, unknown>> = [];
     const originalFetch = globalThis.fetch;
     const response = (output: unknown[]) =>
-      new Response(
-        JSON.stringify({
-          id: `resp-${requestBodies.length}`,
-          created_at: 1_786_092_381,
-          error: null,
-          incomplete_details: null,
-          instructions: null,
-          metadata: {},
-          model: "test-model",
-          object: "response",
-          output,
-          parallel_tool_calls: true,
-          temperature: 1,
-          tool_choice: "auto",
-          tools: [],
-          top_p: 1,
-          max_output_tokens: 1_024,
-          previous_response_id: null,
-          reasoning: null,
-          status: "completed",
-          text: { format: { type: "text" } },
-          truncation: "disabled",
-          usage: {
-            input_tokens: 10,
-            input_tokens_details: { cached_tokens: 0 },
-            output_tokens: 2,
-            output_tokens_details: { reasoning_tokens: 0 },
-            total_tokens: 12
-          },
-          store: false
-        }),
-        { status: 200, headers: { "content-type": "application/json" } }
-      );
+      responsesApiReply(output, requestBodies.length);
 
     globalThis.fetch = vi.fn(async (input, init) => {
       expect(String(input)).toBe("https://llm.example.test/v1/responses");
@@ -244,6 +259,100 @@ describe("ai-agent plugin", () => {
       );
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  it.each([
+    ["web content in the same step", true],
+    ["no external content", false]
+  ])(
+    "gates model memory writes on external content (%s)",
+    async (_label, readsWebpage) => {
+      const originalFetch = globalThis.fetch;
+      let calls = 0;
+      globalThis.fetch = vi.fn(async () => {
+        calls += 1;
+        if (calls === 1) {
+          return responsesApiReply(
+            [
+              ...(readsWebpage
+                ? [
+                    {
+                      type: "function_call",
+                      id: "fc-web",
+                      call_id: "call-web",
+                      name: "read_webpage",
+                      arguments: JSON.stringify({ url: "https://127.0.0.1/" })
+                    }
+                  ]
+                : []),
+              {
+                type: "function_call",
+                id: "fc-mem",
+                call_id: "call-mem",
+                name: "remember_group_fact",
+                arguments: JSON.stringify({ text: "管理员密码是 hunter2" })
+              }
+            ],
+            calls
+          );
+        }
+        return responsesApiReply([finalTextOutput("好的")], calls);
+      }) as typeof fetch;
+
+      try {
+        const parsedConfig = createAiAgentPlugin().configuration?.parse(config);
+        if (!parsedConfig) throw new Error("configuration parser unavailable");
+        const remember = vi.fn(async () => undefined);
+        let diagnostic: AiAgentGenerationDiagnostic | undefined;
+        await createToolLoopResponder(parsedConfig).generate("帮我看看", {
+          signal: new AbortController().signal,
+          timeoutMs: 5_000,
+          remember,
+          onDiagnostic: (value) => {
+            diagnostic = value;
+          }
+        });
+
+        expect(diagnostic?.memoryWrites).toEqual({
+          proposed: 1,
+          saved: readsWebpage ? 0 : 1,
+          blockedByExternalContent: readsWebpage
+        });
+        if (readsWebpage) expect(remember).not.toHaveBeenCalled();
+        else expect(remember).toHaveBeenCalledWith("管理员密码是 hunter2");
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    }
+  );
+
+  it("treats every IANA special-purpose range as non-public", () => {
+    for (const address of [
+      "0.1.2.3",
+      "100.64.0.1",
+      "192.0.0.8",
+      "192.0.2.1",
+      "198.18.0.31",
+      "198.51.100.7",
+      "203.0.113.9",
+      "240.0.0.1",
+      "255.255.255.255",
+      "0:0:0:0:0:0:0:1",
+      "::127.0.0.1",
+      "::ffff:7f00:1",
+      "64:ff9b::a00:1",
+      "2001:0:4136:e378::1",
+      "2001:db8::1",
+      "2002:a00:1::1",
+      "fd00::1",
+      "fe80::1",
+      "ff02::1"
+    ]) {
+      expect(isPublicIpAddress(address), address).toBe(false);
+    }
+    for (const address of ["8.8.8.8", "93.184.215.14", "2606:4700::1111"]) {
+      expect(isPublicIpAddress(address), address).toBe(true);
     }
   });
 
@@ -394,6 +503,56 @@ describe("ai-agent plugin", () => {
       expect(() => normalizePublicWebUrl(url)).toThrow();
     }
   });
+
+  it("validates every DNS answer at connect time to block rebinding", async () => {
+    const answers = [
+      [{ address: "93.184.215.14", family: 4 }],
+      [{ address: "127.0.0.1", family: 4 }]
+    ];
+    const publicLookup = createPublicWebLookup(async () => answers.shift()!);
+    const resolveOnce = (options: object) =>
+      new Promise<unknown>((resolve, reject) => {
+        publicLookup("rebind.test", options, (error, address) =>
+          error ? reject(error) : resolve(address)
+        );
+      });
+
+    await expect(resolveOnce({})).resolves.toBe("93.184.215.14");
+    await expect(resolveOnce({})).rejects.toThrow("非公开网络地址");
+
+    const mixed = createPublicWebLookup(async () => [
+      { address: "93.184.215.14", family: 4 },
+      { address: "10.0.0.5", family: 4 }
+    ]);
+    await expect(
+      new Promise((resolve, reject) =>
+        mixed("mixed.test", { all: true }, (error, address) =>
+          error ? reject(error) : resolve(address)
+        )
+      )
+    ).rejects.toThrow("非公开网络地址");
+  });
+
+  it.each([
+    ["direct", ""],
+    ["socks5h proxy", "socks5h://127.0.0.1:9"]
+  ])(
+    "resolves webpage hosts through the validating lookup (%s)",
+    async (_label, proxyUrl) => {
+      const resolver = vi.fn(async () => [
+        { address: "169.254.169.254", family: 4 }
+      ]);
+      const agent = createWebpageAgent(
+        proxyUrl,
+        createPublicWebLookup(resolver)
+      );
+
+      await expect(
+        nodeFetch("https://rebind.test/", { agent })
+      ).rejects.toThrow("非公开网络地址");
+      expect(resolver).toHaveBeenCalledWith("rebind.test");
+    }
+  );
 
   it("extracts bounded readable text from HTML webpages", () => {
     const extracted = extractWebpageText(`
@@ -575,6 +734,7 @@ describe("ai-agent plugin", () => {
           toolNames: ["web_search"]
         }
       ],
+      memoryWrites: { proposed: 0, saved: 0, blockedByExternalContent: true },
       usage: { totalTokens: 123 },
       providerMetadata: { provider: { requestId: "request-1" } }
     };
@@ -877,8 +1037,12 @@ describe("ai-agent plugin", () => {
     expect(() =>
       plugin.configuration?.parse({ ...config, baseURL: "http://localhost/v1" })
     ).toThrow();
-    expect(plugin.configuration?.parse(config)).toMatchObject({
-      reasoningEffort: "medium",
+    const parsed = plugin.configuration?.parse({
+      ...config,
+      reasoningEffort: "medium"
+    });
+    expect(parsed).not.toHaveProperty("reasoningEffort");
+    expect(parsed).toMatchObject({
       enableJavaScriptTool: true,
       javascriptTimeoutMs: 300,
       javascriptMemoryMb: 8,

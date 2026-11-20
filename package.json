@@ -9,10 +9,10 @@
     "node": ">=22"
   },
   "files": [
-    "dist/index.js",
-    "dist/index.js.map",
-    "dist/index.d.ts",
-    "dist/index.d.ts.map",
+    "dist/**/*.js",
+    "dist/**/*.js.map",
+    "dist/**/*.d.ts",
+    "dist/**/*.d.ts.map",
     "README.md",
     "LICENSE",
     "config.example.json"
@@ -24,7 +24,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
     "check": "pnpm typecheck && pnpm test && pnpm pack:check",
     "deploy:production": "sh deploy/release.sh",
     "pack:check": "pnpm build && npm pack --dry-run --cache .cache/npm",
