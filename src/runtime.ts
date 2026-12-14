@@ -6,6 +6,7 @@ import type {
   ScopedSettings
 } from "@umx-bot/plugin-sdk";
 import type { AiAgentConfig } from "./config.js";
+import { downloadImage, type ImageDownloader } from "./images.js";
 import { type AgentMetrics, createAgentMetrics } from "./metrics.js";
 import { createRequestGate, type RequestGate } from "./request-gate.js";
 import {
@@ -29,6 +30,7 @@ export interface AgentRuntime {
   /** The host's command prefix, such as "/". */
   readonly commandPrefix: string;
   random(): number;
+  downloadImage: ImageDownloader;
   responder(): AiAgentResponder;
   spontaneousResponder(): AiAgentResponder;
   isAllowedGroup(message: IncomingMessage): boolean;
@@ -61,6 +63,7 @@ export function createAgentRuntime(
     }),
     commandPrefix: aiInvocation.slice(0, -AI_COMMAND_NAME.length),
     random: dependencies.random ?? Math.random,
+    downloadImage: dependencies.downloadImage ?? downloadImage,
     responder() {
       responder ??=
         dependencies.createResponder?.(context.config) ??

@@ -1,5 +1,6 @@
 import type { MetricsRegistry } from "@umx-bot/plugin-sdk";
 import type { AiAgentFailureCategory } from "./errors.js";
+import type { CollectedImages } from "./images.js";
 import type { AiAgentGenerationDiagnostic } from "./types.js";
 
 /** How a request reached the model. */
@@ -25,6 +26,7 @@ export interface AgentMetrics {
   ): void;
   generation(trigger: AgentTrigger, seconds: number): void;
   diagnostic(diagnostic: AiAgentGenerationDiagnostic | undefined): void;
+  images(collected: CollectedImages): void;
 }
 
 /** Plugin metrics; every label value is from a small fixed set. */
@@ -49,7 +51,22 @@ export function createAgentMetrics(registry: MetricsRegistry): AgentMetrics {
     { labels: ["result"] }
   );
 
+  const images = registry.counter("images_total", "随问题提交的图片", {
+    labels: ["source", "result"]
+  });
+
   return {
+    images(collected) {
+      for (const image of collected.images) {
+        images.inc({ source: image.source, result: "attached" });
+      }
+      for (const failure of collected.failed) {
+        images.inc({ source: failure.source, result: "failed" });
+      }
+      if (collected.skipped > 0) {
+        images.inc({ source: "any", result: "over_limit" }, collected.skipped);
+      }
+    },
     request(trigger, outcome) {
       requests.inc({ trigger, outcome });
     },

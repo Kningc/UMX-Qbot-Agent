@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createOpenAI } from "@ai-sdk/openai";
 import type { DeepReadonly } from "@umx-bot/plugin-sdk";
 import { tavily } from "@tavily/core";
-import { ToolLoopAgent, stepCountIs, tool } from "ai";
+import { type ModelMessage, ToolLoopAgent, stepCountIs, tool } from "ai";
 import { z } from "zod";
 import { evaluateExpression } from "./calculator.js";
 import { readChatHistorySnapshot } from "./chat-history.js";
@@ -14,7 +14,8 @@ import {
   GROUP_MEMORY_MAX_CHARS,
   JAVASCRIPT_MAX_CODE_CHARS,
   SPONTANEOUS_INSTRUCTIONS,
-  SPONTANEOUS_MAX_OUTPUT_TOKENS
+  SPONTANEOUS_MAX_OUTPUT_TOKENS,
+  WEB_SEARCH_TIMEOUT_SECONDS
 } from "./constants.js";
 import {
   collectRememberedFacts,
@@ -22,7 +23,11 @@ import {
 } from "./group-context.js";
 import { createProxyFetch, normalizePublicWebUrl } from "./network.js";
 import { executeRestrictedJavaScript } from "./sandbox.js";
-import type { AiAgentResponder, ChatHistorySnapshot } from "./types.js";
+import type {
+  AgentImage,
+  AiAgentResponder,
+  ChatHistorySnapshot
+} from "./types.js";
 import { queryWeather } from "./weather.js";
 import { readPublicWebpage } from "./webpage.js";
 
@@ -37,6 +42,34 @@ const generationContext = new AsyncLocalStorage<GenerationContext>();
 function markExternalContentRead(): void {
   const context = generationContext.getStore();
   if (context) context.externalContentRead = true;
+}
+
+/**
+ * The question followed by its pictures, each introduced by a short label so
+ * the model can refer to "图片 1" as the prompt's image list does.
+ */
+export function toUserMessageWithImages(
+  prompt: string,
+  images: readonly AgentImage[],
+  detail?: "low" | "high"
+): ModelMessage {
+  return {
+    role: "user",
+    content: [
+      { type: "text", text: prompt },
+      ...images.flatMap((image, index) => [
+        { type: "text" as const, text: `[图片 ${index + 1}]` },
+        {
+          type: "image" as const,
+          image: image.data,
+          mediaType: image.mediaType,
+          ...(detail
+            ? { providerOptions: { openai: { imageDetail: detail } } }
+            : {})
+        }
+      ])
+    ]
+  };
 }
 
 export function prepareFinalAnswerStep(
@@ -205,7 +238,8 @@ export function createToolLoopResponder(
                 includeAnswer: false,
                 includeImages: false,
                 includeRawContent: false,
-                timeout: 10_000
+                // Tavily reads this in seconds, not milliseconds.
+                timeout: WEB_SEARCH_TIMEOUT_SECONDS
               });
               const results = response.results
                 .slice(0, config.webSearchMaxResults)
@@ -222,6 +256,8 @@ export function createToolLoopResponder(
       : {})
   };
   const activeTools = Object.keys(tools) as Array<keyof typeof tools>;
+  const imageDetail =
+    config.imageDetail === "auto" ? undefined : config.imageDetail;
   const agent = new ToolLoopAgent({
     model: provider.responses(config.model),
     instructions: config.instructions,
@@ -252,9 +288,14 @@ export function createToolLoopResponder(
           : {}),
         externalContentRead: false
       };
+      const images = options.images ?? [];
+      const input =
+        images.length === 0
+          ? { prompt }
+          : { messages: [toUserMessageWithImages(prompt, images, imageDetail)] };
       const result = await generationContext.run(context, () =>
         agent.generate({
-          prompt,
+          ...input,
           abortSignal: options.signal,
           timeout: options.timeoutMs
         })

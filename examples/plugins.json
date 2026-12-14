@@ -19,7 +19,10 @@
         "maxConcurrentRequestsPerGroup": 3,
         "maxToolSteps": 6,
         "cooldownMs": 0,
-        "webSearchMaxResults": 10
+        "webSearchMaxResults": 10,
+        "enableImageInput": true,
+        "maxImagesPerRequest": 4,
+        "maxImageBytes": 5242880
       },
       "secrets": {
         "apiKey": "DEEPSEEK_API_KEY",
