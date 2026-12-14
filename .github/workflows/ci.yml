@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Keep these jobs in step with `pnpm check` in package.json, which runs the
+  # same gates locally and before every production deploy (deploy/release.sh).
+  check:
+    name: check (node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22.13 是 engines 的下界，也是 UMX-Bot 宿主支持的最低版本；24 是宿主的默认版本。
+        node: ["22.13", "24"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install Node.js ${{ matrix.node }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
+        env:
+          AI_SDK_LOG_WARNINGS: "false"
+
+      # 真正打包，在空白项目里装上 tarball 和 peer 范围内的 SDK，用 UMX-Bot
+      # 测试宿主加载运行；插件若带了第二份 SDK，参数错误提示的检查会失败。
+      - name: Verify packaged plugin
+        run: pnpm verify:package
+
+  deploy-scripts:
+    name: deploy scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # 部署脚本不在单元测试覆盖范围内，至少保证能解析，避免把坏脚本发到服务器。
+      - name: Check shell syntax
+        run: |
+          for script in deploy/*.sh; do
+            echo "checking $script"
+            sh -n "$script"
+          done
+
+      # ubuntu runner 预装 shellcheck。
+      - name: shellcheck
+        run: shellcheck --severity=warning deploy/*.sh
+
+      - name: Check Node and Python helper syntax
+        run: |
+          for script in deploy/*.mjs scripts/*.mjs; do
+            echo "checking $script"
+            node --check "$script"
+          done
+          python3 -m py_compile deploy/*.py
+
+  audit:
+    name: dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22.13"
+          # No `cache: pnpm`: audit reads only the lockfile and never creates a
+          # pnpm store, so the post-job cache save would fail on a missing path.
+
+      # 只有生产依赖卡住合并；开发工具的告警交给 Dependabot。
+      - name: Audit production dependencies
+        run: pnpm audit --prod --audit-level=high

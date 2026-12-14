@@ -1,0 +1,28 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # One PR for every non-breaking npm update, prod and dev alike.
+      npm-minor-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Types must match the lowest supported runtime (engines: node >=22.13).
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # Compiler majors change emitted code and diagnostics; upgrade on purpose.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      # The SDK range must follow the host's UMX-Bot release, not the registry.
+      - dependency-name: "@umx-bot/*"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]

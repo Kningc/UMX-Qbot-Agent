@@ -63,7 +63,13 @@ corepack pnpm test
 corepack pnpm test:watch
 corepack pnpm typecheck
 corepack pnpm pack:check
+corepack pnpm verify:package
 ```
+
+`pnpm check` 是合并与发布共用的门禁：类型检查、测试、`verify:package`（真实打包后在空白项目里
+装上 peer 范围内的 SDK，用 UMX-Bot 测试宿主加载运行）和生产依赖审计。GitHub Actions 在
+Node.js 22.13 与 24 上跑同样的步骤，并检查部署脚本（`sh -n`、shellcheck、Node/Python 语法）；
+Dependabot 每周提交依赖与 Actions 更新，`@umx-bot/*` 除外，它的版本范围要跟着宿主走。
 
 框架包直接取自 npm：运行时 `@umx-bot/plugin-sdk` 是 peer dependency，由 UMX-Bot
 宿主提供；开发时安装同版本的 SDK 和 `@umx-bot/plugin-testkit`。集成测试用
