@@ -25,6 +25,9 @@ import {
   evaluateExpression,
   executeRestrictedJavaScript,
   failsCommandArgumentParsing,
+  isImageAttachment,
+  normalizeAttachmentUrl,
+  sniffImageType,
   extractWebpageText,
   extractMentionPrompt,
   formatAgentReply,
@@ -35,6 +38,7 @@ import {
   prepareFinalAnswerStep,
   readChatHistorySnapshot,
   toWebResponse,
+  type AgentImage,
   type AiAgentGenerationDiagnostic,
   type AiAgentResponder
 } from "./index.js";
@@ -113,6 +117,10 @@ async function createTestBot(
   await bot.load(adapter.plugin);
   return { bot, adapter };
 }
+
+const PNG_BYTES = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0
+]);
 
 const config = {
   allowedGroupIds: ["allowed-group"],
@@ -1397,5 +1405,188 @@ describe("ai-agent plugin", () => {
     expect(metrics).toMatch(/memory_writes_total\{result="blocked"\} 1/u);
     expect(metrics).toContain("generation_seconds");
     await bot.stop();
+  });
+  it("recognises picture attachments and their real format", () => {
+    expect(isImageAttachment({ url: "u", contentType: "image/jpeg" })).toBe(true);
+    expect(isImageAttachment({ url: "u", filename: "a.WEBP" })).toBe(true);
+    expect(isImageAttachment({ url: "u", contentType: "application/pdf", filename: "a.png" })).toBe(false);
+    expect(isImageAttachment({ url: "u", filename: "notes.txt" })).toBe(false);
+
+    expect(sniffImageType(PNG_BYTES)).toBe("image/png");
+    expect(sniffImageType(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))).toBe("image/jpeg");
+    expect(sniffImageType(new TextEncoder().encode("GIF89a"))).toBe("image/gif");
+    expect(sniffImageType(new TextEncoder().encode("RIFF\0\0\0\0WEBPVP8 "))).toBe("image/webp");
+    expect(sniffImageType(new TextEncoder().encode("<html>"))).toBeUndefined();
+  });
+
+  it("fetches QQ attachment URLs over public HTTPS only", () => {
+    expect(normalizeAttachmentUrl("multimedia.nt.qq.com.cn/download?id=1")).toBe(
+      "https://multimedia.nt.qq.com.cn/download?id=1"
+    );
+    expect(normalizeAttachmentUrl("//gchat.qpic.cn/a.png")).toBe("https://gchat.qpic.cn/a.png");
+    expect(normalizeAttachmentUrl("http://gchat.qpic.cn/a.png")).toBe("https://gchat.qpic.cn/a.png");
+    expect(() => normalizeAttachmentUrl("https://127.0.0.1/a.png")).toThrow();
+    expect(() => normalizeAttachmentUrl("https://example.com:8443/a.png")).toThrow();
+    expect(() => normalizeAttachmentUrl("file:///etc/passwd")).toThrow();
+  });
+
+  it("sends message and quoted pictures to the model with an image list", async () => {
+    const generate = vi.fn(
+      async (_prompt: string, _options: { images?: readonly AgentImage[] }) => "看到了"
+    );
+    const downloads: string[] = [];
+    const { bot } = await createTestBot();
+    await bot.load(
+      createAiAgentPlugin({
+        createResponder: () => ({ generate }),
+        downloadImage: async (url) => {
+          downloads.push(url);
+          if (url.includes("broken")) throw new Error("HTTP 404");
+          return { mediaType: "image/png", data: PNG_BYTES };
+        }
+      }),
+      { config }
+    );
+    await bot.start();
+
+    await bot.receive("@UMX_bot 这两张图有什么区别？", {
+      scope: "group",
+      conversationId: "allowed-group",
+      botMentioned: true,
+      attachments: [{ url: "https://multimedia.nt.qq.com.cn/own", contentType: "image/png" }],
+      quote: {
+        content: "看这个",
+        attachments: [
+          { url: "https://multimedia.nt.qq.com.cn/quoted", contentType: "image/jpeg" },
+          { url: "https://multimedia.nt.qq.com.cn/broken", contentType: "image/jpeg" }
+        ]
+      }
+    });
+
+    expect(downloads).toHaveLength(3);
+    const [prompt, options] = generate.mock.calls[0] ?? [];
+    expect(options?.images?.map((image) => image.source)).toEqual(["message", "quote"]);
+    expect(prompt).toContain("<attached_images>");
+    expect(prompt).toContain("图片 1：来自用户本条消息");
+    expect(prompt).toContain("图片 2：来自被引用的消息");
+    expect(prompt).toContain("来自被引用的消息的一张图片无法读取");
+    expect(prompt).toContain("其中能读取的图片见 attached_images");
+    expect(prompt).toContain("这两张图有什么区别？");
+    const metrics = bot.getMetricsText();
+    expect(metrics).toMatch(/images_total\{[^}]*source="quote"[^}]*result="failed"[^}]*\} 1/u);
+    expect(metrics).toMatch(/images_total\{[^}]*source="message"[^}]*result="attached"[^}]*\} 1/u);
+    await bot.stop();
+  });
+
+  it("answers a picture sent with a bare mention and caps the number of pictures", async () => {
+    const generate = vi.fn(
+      async (_prompt: string, _options: { images?: readonly AgentImage[] }) => "一只猫"
+    );
+    const { bot, adapter } = await createTestBot();
+    await bot.load(
+      createAiAgentPlugin({
+        createResponder: () => ({ generate }),
+        downloadImage: async () => ({ mediaType: "image/png", data: PNG_BYTES })
+      }),
+      { config: { ...config, maxImagesPerRequest: 2 } }
+    );
+    await bot.start();
+
+    await bot.receive("@UMX_bot", {
+      scope: "group",
+      conversationId: "allowed-group",
+      botMentioned: true,
+      attachments: [1, 2, 3].map((n) => ({ url: `https://gchat.qpic.cn/${n}.png`, filename: `${n}.png` }))
+    });
+
+    const [prompt, options] = generate.mock.calls[0] ?? [];
+    expect(options?.images).toHaveLength(2);
+    expect(prompt).toContain("另有 1 张图片超出单次上限");
+    expect(prompt).toContain("用户没有附加文字，请根据图片内容作答");
+    expect(adapter.sent.at(-1)?.content).toEqual({ text: "一只猫", markdown: "一只猫" });
+    await bot.stop();
+  });
+
+  it("explains unreadable pictures, other files and a disabled image switch", async () => {
+    const generate = vi.fn(async (_prompt: string) => "ok");
+    const run = async (overrides: Record<string, unknown>, attachments: Array<{ url: string; filename?: string; contentType?: string }>) => {
+      const { bot } = await createTestBot();
+      await bot.load(
+        createAiAgentPlugin({
+          createResponder: () => ({ generate }),
+          downloadImage: async () => {
+            throw new Error("timeout");
+          }
+        }),
+        { config: { ...config, ...overrides } }
+      );
+      await bot.start();
+      const replies = await bot.receive("@UMX_bot", {
+        scope: "group",
+        conversationId: "allowed-group",
+        botMentioned: true,
+        attachments
+      });
+      await bot.stop();
+      return replies.map((message) => message.content);
+    };
+
+    expect(await run({}, [{ url: "https://gchat.qpic.cn/a.png", contentType: "image/png" }])).toEqual([
+      "图片读取失败，请稍后重新发送。"
+    ]);
+    expect(await run({}, [{ url: "https://gchat.qpic.cn/a.pdf", filename: "a.pdf" }])).toEqual([
+      "目前只能识别图片（JPEG、PNG、GIF、WebP），暂不支持其他文件。"
+    ]);
+    expect(
+      await run({ enableImageInput: false }, [{ url: "https://gchat.qpic.cn/a.png", contentType: "image/png" }])
+    ).toEqual(["当前未开启图片识别，请只发送文字问题。"]);
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it("puts pictures on the Responses API as input_image data URLs", async () => {
+    const requestBodies: Array<Record<string, unknown>> = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (_input, init) => {
+      requestBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return responsesApiReply([
+        {
+          id: "msg-1",
+          content: [{ annotations: [], text: "是一张图。", type: "output_text", logprobs: [] }],
+          role: "assistant",
+          status: "completed",
+          type: "message"
+        }
+      ]);
+    }) as typeof fetch;
+    try {
+      const parsedConfig = createAiAgentPlugin().configuration?.parse({
+        ...config,
+        imageDetail: "low"
+      });
+      if (!parsedConfig) throw new Error("configuration parser unavailable");
+      const result = await createToolLoopResponder(parsedConfig).generate("这是什么？", {
+        signal: new AbortController().signal,
+        timeoutMs: 5_000,
+        images: [{ source: "message", mediaType: "image/png", data: PNG_BYTES }]
+      });
+      expect(result).toBe("是一张图。");
+      expect(requestBodies[0]?.input).toEqual([
+        expect.objectContaining({ role: "system" }),
+        {
+          role: "user",
+          content: [
+            { type: "input_text", text: "这是什么？" },
+            { type: "input_text", text: "[图片 1]" },
+            {
+              type: "input_image",
+              image_url: `data:image/png;base64,${Buffer.from(PNG_BYTES).toString("base64")}`,
+              detail: "low"
+            }
+          ]
+        }
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

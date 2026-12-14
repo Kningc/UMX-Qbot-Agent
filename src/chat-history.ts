@@ -3,6 +3,7 @@ import {
   CHAT_HISTORY_TOOL_PAGE_SIZE,
   SPONTANEOUS_MAX_MESSAGE_CHARS
 } from "./constants.js";
+import { isImageAttachment } from "./images.js";
 import type { ChatHistoryMessage, ChatHistorySnapshot } from "./types.js";
 
 export function readChatHistorySnapshot(
@@ -43,14 +44,18 @@ export function createChatHistorySnapshot(
 }
 
 export function toRecentChatMessage(message: IncomingMessage): RecentChatMessage {
+  const text = message.content.replace(/\s+/gu, " ").trim();
+  // The cache keeps text only; a marker tells the model a picture was there.
+  const pictures = message.attachments.filter(isImageAttachment).length;
+  const marker = pictures > 0 ? `[图片×${pictures}]` : "";
   return {
     author: (message.author.name ?? "群友")
       .replace(/\s+/gu, " ")
       .trim()
       .slice(0, 40),
-    content: message.content
-      .replace(/\s+/gu, " ")
-      .trim()
+    content: [text, marker]
+      .filter(Boolean)
+      .join(" ")
       .slice(0, SPONTANEOUS_MAX_MESSAGE_CHARS)
   };
 }
