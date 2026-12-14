@@ -36,7 +36,7 @@
   "dependencies": {
     "@ai-sdk/openai": "^4.0.134",
     "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
-    "@tavily/core": "^0.7.14",
+    "@tavily/core": "^1.1.0",
     "ai": "^7.1.5",
     "node-fetch": "^3.3.2",
     "quickjs-emscripten-core": "^0.32.0",
