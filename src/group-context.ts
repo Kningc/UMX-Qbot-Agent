@@ -67,7 +67,8 @@ export function collectRememberedFacts(
 
 export function includeQuotedMessageInPrompt(
   prompt: string,
-  message: IncomingMessage
+  message: IncomingMessage,
+  options: { imagesProvided?: boolean } = {}
 ): string {
   const quote = message.quote;
   if (!quote) return prompt;
@@ -77,7 +78,9 @@ export function includeQuotedMessageInPrompt(
     : "（引用消息没有可读取的文字内容）";
   const attachmentNotice =
     quote.attachments.length > 0
-      ? `\n（引用消息另有 ${quote.attachments.length} 个附件，附件内容未提供给模型。）`
+      ? options.imagesProvided
+        ? `\n（引用消息另有 ${quote.attachments.length} 个附件，其中能读取的图片见 attached_images，其余内容未提供给模型。）`
+        : `\n（引用消息另有 ${quote.attachments.length} 个附件，附件内容未提供给模型。）`
       : "";
   return [
     "<quoted_message>",

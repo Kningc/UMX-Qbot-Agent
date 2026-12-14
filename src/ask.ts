@@ -11,6 +11,11 @@ import {
   includeQuotedMessageInPrompt
 } from "./group-context.js";
 import { addGroupMemory, loadGroupContext } from "./group-memory.js";
+import {
+  collectImageInputs,
+  describeImageInputs,
+  isImageAttachment
+} from "./images.js";
 import type { AgentTrigger } from "./metrics.js";
 import type { RawArgumentRoute, Reply } from "./raw-arguments.js";
 import { consumeDailyQuota } from "./request-gate.js";
@@ -43,12 +48,22 @@ export function createAsk(runtime: AgentRuntime) {
     if (!runtime.isAllowedGroup(message)) {
       return reject("当前群未启用 AI 助手。");
     }
-    if (message.attachments.length > 0) {
-      return reject("第一版暂不接收图片或文件，请只发送文字问题。");
+    const imageInput = config.enableImageInput;
+    const ownImages = message.attachments.filter(isImageAttachment).length;
+    const otherFiles = message.attachments.length - ownImages;
+    const quotedImages = (message.quote?.attachments ?? []).filter(
+      isImageAttachment
+    ).length;
+    if (!imageInput && message.attachments.length > 0) {
+      return reject("当前未开启图片识别，请只发送文字问题。");
     }
     const prompt = promptInput.trim();
-    if (!prompt) {
-      return reject(context.commands.format(AI_COMMAND_NAME, "<问题>"));
+    if (!prompt && !(imageInput && ownImages + quotedImages > 0)) {
+      return reject(
+        otherFiles > 0
+          ? "目前只能识别图片（JPEG、PNG、GIF、WebP），暂不支持其他文件。"
+          : context.commands.format(AI_COMMAND_NAME, "<问题>")
+      );
     }
     if (prompt.length > config.maxInputChars) {
       return reject(`问题过长，请控制在 ${config.maxInputChars} 个字符以内。`);
@@ -62,6 +77,43 @@ export function createAsk(runtime: AgentRuntime) {
         return reject("当前群今天的 AI 调用额度已用完。");
       }
 
+      const collected = imageInput
+        ? await collectImageInputs(
+            message,
+            {
+              maxImages: config.maxImagesPerRequest,
+              maxBytes: config.maxImageBytes,
+              proxyUrl: config.proxyUrl
+            },
+            runtime.downloadImage,
+            context.signal
+          )
+        : undefined;
+      if (collected) {
+        metrics.images(collected);
+        for (const failure of collected.failed) {
+          context.logger.warn(
+            { source: failure.source, position: failure.index },
+            "AI agent could not read an attached image"
+          );
+        }
+        if (!prompt && collected.images.length === 0) {
+          metrics.request(trigger, "failed");
+          await reply("图片读取失败，请稍后重新发送。");
+          return;
+        }
+      }
+      const question = [
+        collected ? describeImageInputs(collected) : "",
+        includeQuotedMessageInPrompt(
+          prompt || "（用户没有附加文字，请根据图片内容作答。）",
+          message,
+          { imagesProvided: imageInput }
+        )
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+
       let output: string;
       let diagnostic: AiAgentGenerationDiagnostic | undefined;
       const startedAt = performance.now();
@@ -70,7 +122,7 @@ export function createAsk(runtime: AgentRuntime) {
         output = limitOutput(
           await runtime.responder().generate(
             buildGroupAwarePrompt(
-              includeQuotedMessageInPrompt(prompt, message),
+              question,
               groupContext.agentMarkdown,
               groupContext.memories
             ),
@@ -83,7 +135,8 @@ export function createAsk(runtime: AgentRuntime) {
               async remember(text) {
                 await addGroupMemory(store, text, "model");
               },
-              chatHistorySnapshot
+              chatHistorySnapshot,
+              ...(collected?.images.length ? { images: collected.images } : {})
             }
           ),
           config.maxOutputChars

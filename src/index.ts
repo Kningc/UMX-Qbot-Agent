@@ -1,6 +1,12 @@
 export { failsCommandArgumentParsing } from "./raw-arguments.js";
 export { evaluateExpression } from "./calculator.js";
 export {
+  downloadImage,
+  isImageAttachment,
+  normalizeAttachmentUrl,
+  sniffImageType
+} from "./images.js";
+export {
   createChatHistorySnapshot,
   readChatHistorySnapshot
 } from "./chat-history.js";
@@ -30,10 +36,13 @@ export {
 export { createAiAgentPlugin } from "./plugin.js";
 export {
   createToolLoopResponder,
-  prepareFinalAnswerStep
+  prepareFinalAnswerStep,
+  toUserMessageWithImages
 } from "./responder.js";
 export { executeRestrictedJavaScript } from "./sandbox.js";
 export type {
+  AgentImage,
+  AgentImageSource,
   AiAgentGenerationDiagnostic,
   AiAgentPluginDependencies,
   AiAgentResponder,

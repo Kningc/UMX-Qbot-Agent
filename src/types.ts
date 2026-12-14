@@ -1,5 +1,16 @@
 import type { DeepReadonly } from "@umx-bot/plugin-sdk";
 import type { AiAgentConfig } from "./config.js";
+import type { ImageDownloader } from "./images.js";
+
+/** Where a picture given to the model came from. */
+export type AgentImageSource = "message" | "quote";
+
+/** A downloaded, format-checked picture for the model. */
+export interface AgentImage {
+  source: AgentImageSource;
+  mediaType: string;
+  data: Uint8Array;
+}
 
 export interface AiAgentResponder {
   generate(
@@ -10,6 +21,7 @@ export interface AiAgentResponder {
       onDiagnostic?: (diagnostic: AiAgentGenerationDiagnostic) => void;
       remember?: (text: string) => Promise<void>;
       chatHistorySnapshot?: ChatHistorySnapshot;
+      images?: readonly AgentImage[];
     }
   ): Promise<string>;
 }
@@ -61,4 +73,6 @@ export interface AiAgentPluginDependencies {
     config: DeepReadonly<AiAgentConfig>
   ) => AiAgentResponder;
   random?: () => number;
+  /** Replaces the guarded HTTPS download of message pictures (tests). */
+  downloadImage?: ImageDownloader;
 }
