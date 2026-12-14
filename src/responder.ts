@@ -14,7 +14,8 @@ import {
   GROUP_MEMORY_MAX_CHARS,
   JAVASCRIPT_MAX_CODE_CHARS,
   SPONTANEOUS_INSTRUCTIONS,
-  SPONTANEOUS_MAX_OUTPUT_TOKENS
+  SPONTANEOUS_MAX_OUTPUT_TOKENS,
+  WEB_SEARCH_TIMEOUT_SECONDS
 } from "./constants.js";
 import {
   collectRememberedFacts,
@@ -237,7 +238,8 @@ export function createToolLoopResponder(
                 includeAnswer: false,
                 includeImages: false,
                 includeRawContent: false,
-                timeout: 10_000
+                // Tavily reads this in seconds, not milliseconds.
+                timeout: WEB_SEARCH_TIMEOUT_SECONDS
               });
               const results = response.results
                 .slice(0, config.webSearchMaxResults)
