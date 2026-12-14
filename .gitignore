@@ -4,7 +4,6 @@ dist/
 coverage/
 .cache/
 *.tgz
-!vendor/*.tgz
 .env
 .deploy.env
 *.log

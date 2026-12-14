@@ -1,4 +1,4 @@
-import type { IncomingMessage } from "@qq-bot/plugin-sdk";
+import type { IncomingMessage } from "@umx-bot/plugin-sdk";
 import {
   CHAT_HISTORY_TOOL_PAGE_SIZE,
   SPONTANEOUS_MAX_MESSAGE_CHARS

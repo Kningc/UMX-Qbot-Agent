@@ -13,7 +13,7 @@ import urllib.request
 
 def prepare(manifest, env_text, key):
     entries = [p for p in manifest['plugins'] if
-               p.get('specifier') == '@qq-bot/plugin-ai-agent' or
+               p.get('specifier') in ('@umx-bot/plugin-ai-agent', '@qq-bot/plugin-ai-agent') or
                p.get('specifier', '').endswith('/qbot-agent/current/dist/index.js')]
     if len(entries) != 1:
         raise ValueError('Expected exactly one AI agent plugin')

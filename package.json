@@ -1,12 +1,12 @@
 {
-  "name": "@qq-bot/plugin-ai-agent",
-  "version": "0.5.0",
-  "description": "A restricted ToolLoopAgent plugin for qq-bot with isolated JavaScript and web search",
+  "name": "@umx-bot/plugin-ai-agent",
+  "version": "0.6.0",
+  "description": "A restricted ToolLoopAgent plugin for UMX-Bot with isolated JavaScript and web search",
   "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@10.15.1",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "files": [
     "dist/**/*.js",
@@ -43,12 +43,12 @@
     "zod": "^4.0.0"
   },
   "peerDependencies": {
-    "@qq-bot/plugin-sdk": "^0.5.0"
+    "@umx-bot/plugin-sdk": "^0.9.0"
   },
   "devDependencies": {
-    "@qq-bot/core": "file:vendor/qq-bot-core-0.5.0.tgz",
-    "@qq-bot/plugin-sdk": "file:vendor/qq-bot-plugin-sdk-0.5.0.tgz",
     "@types/node": "^24.0.0",
+    "@umx-bot/plugin-sdk": "^0.9.0",
+    "@umx-bot/plugin-testkit": "^0.9.0",
     "typescript": "^5.9.0",
     "vitest": "^3.2.0"
   }

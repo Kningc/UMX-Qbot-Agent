@@ -17,7 +17,8 @@ const candidates = manifest.plugins.filter(
   (entry) =>
     entry &&
     typeof entry.specifier === "string" &&
-    (entry.specifier === "@qq-bot/plugin-ai-agent" ||
+    (entry.specifier === "@umx-bot/plugin-ai-agent" ||
+      entry.specifier === "@qq-bot/plugin-ai-agent" ||
       entry.specifier.endsWith("/qbot-agent/current/dist/index.js"))
 );
 if (candidates.length !== 1) {

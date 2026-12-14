@@ -4,9 +4,6 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-overrides:
-  '@qq-bot/plugin-sdk': file:vendor/qq-bot-plugin-sdk-0.5.0.tgz
-
 importers:
 
   .:
@@ -17,9 +14,6 @@ importers:
       '@jitl/quickjs-wasmfile-release-sync':
         specifier: ^0.32.0
         version: 0.32.0
-      '@qq-bot/plugin-sdk':
-        specifier: file:vendor/qq-bot-plugin-sdk-0.5.0.tgz
-        version: file:vendor/qq-bot-plugin-sdk-0.5.0.tgz
       '@tavily/core':
         specifier: ^0.7.6
         version: 0.7.6
@@ -39,12 +33,15 @@ importers:
         specifier: ^4.0.0
         version: 4.4.3
     devDependencies:
-      '@qq-bot/core':
-        specifier: file:vendor/qq-bot-core-0.5.0.tgz
-        version: file:vendor/qq-bot-core-0.5.0.tgz
       '@types/node':
         specifier: ^24.0.0
         version: 24.13.3
+      '@umx-bot/plugin-sdk':
+        specifier: ^0.9.0
+        version: 0.9.0
+      '@umx-bot/plugin-testkit':
+        specifier: ^0.9.0
+        version: 0.9.0(@umx-bot/plugin-sdk@0.9.0)
       typescript:
         specifier: ^5.9.0
         version: 5.9.3
@@ -251,16 +248,6 @@ packages:
   '@jridgewell/sourcemap-codec@1.5.5':
     resolution: {integrity: sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og==}
 
-  '@qq-bot/core@file:vendor/qq-bot-core-0.5.0.tgz':
-    resolution: {integrity: sha512-Me7WEwo6y78LvdUp70WYeIulQQPzsDosjMcX5rSBBX24H/+OL5uxrDJUUx9nuVOC60dlm/kkkphmrR8b2CSSzQ==, tarball: file:vendor/qq-bot-core-0.5.0.tgz}
-    version: 0.5.0
-    engines: {node: '>=22'}
-
-  '@qq-bot/plugin-sdk@file:vendor/qq-bot-plugin-sdk-0.5.0.tgz':
-    resolution: {integrity: sha512-EprBzKUoNYWehWbZOrq/jlCzPMe409AhEhLjIUd5TkybL+9NSb2OR+5UukCf4wuZPXMStPFBtt4ueSUwUW80PA==, tarball: file:vendor/qq-bot-plugin-sdk-0.5.0.tgz}
-    version: 0.5.0
-    engines: {node: '>=22'}
-
   '@rollup/rollup-android-arm-eabi@4.62.3':
     resolution: {integrity: sha512-c0wdcekXtQvvn5Tsrk/+op/gUArrbWaFduBnTLP2l1cKLSQs4diMWjJw3m6A0DdzT8dAAX95KpkJ3qynCePbmw==}
     cpu: [arm]
@@ -403,6 +390,20 @@ packages:
 
   '@types/node@24.13.3':
     resolution: {integrity: sha512-Dh8vAsV36ig5wa9OX4pXvMc9D3Veibfw2wix0CUwYODLD8nkj9UsLjASr49nPg+2eKzxhBV+v7L8pXvT4e639Q==}
+
+  '@umx-bot/core@0.9.0':
+    resolution: {integrity: sha512-S0ajq36fGJYOGs5kbobZ9WaENq6l11KVskkbH6WAGg4RcO2xIGgdhzjW+Go8oPkLo6666MyHnRwNrAZ2iOMYZQ==}
+    engines: {node: '>=22'}
+
+  '@umx-bot/plugin-sdk@0.9.0':
+    resolution: {integrity: sha512-g/kp0r1NroX8pWKzO39YcqFHxPnOPGtHeiBaeI2FH+tUFjrmpe+uNlRtjItzbQXS5AnhXSjGvkGs3+c/b7ZK9w==}
+    engines: {node: '>=22'}
+
+  '@umx-bot/plugin-testkit@0.9.0':
+    resolution: {integrity: sha512-Pn0XKQAcud7r+0KoHwYXBuYYrhcBye/PO8TWJLt2qp9XD+LxHBDCeU7owNvamyTg666J6KE8DlP+85xdlCBiow==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@umx-bot/plugin-sdk': ^0.9.0
 
   '@vercel/oidc@3.2.0':
     resolution: {integrity: sha512-UycprH3T6n3jH0k44NHMa7pnFHGu/N05MjojYr+Mc6I7obkoLIJujSWwin1pCvdy/eOxrI/l3uDLQsmcrOb4ug==}
@@ -699,8 +700,8 @@ packages:
     engines: {node: '>=18.0.0', npm: '>=8.0.0'}
     hasBin: true
 
-  semver@7.8.5:
-    resolution: {integrity: sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==}
+  semver@7.8.6:
+    resolution: {integrity: sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==}
     engines: {node: '>=10'}
     hasBin: true
 
@@ -978,13 +979,6 @@ snapshots:
 
   '@jridgewell/sourcemap-codec@1.5.5': {}
 
-  '@qq-bot/core@file:vendor/qq-bot-core-0.5.0.tgz':
-    dependencies:
-      '@qq-bot/plugin-sdk': file:vendor/qq-bot-plugin-sdk-0.5.0.tgz
-      semver: 7.8.5
-
-  '@qq-bot/plugin-sdk@file:vendor/qq-bot-plugin-sdk-0.5.0.tgz': {}
-
   '@rollup/rollup-android-arm-eabi@4.62.3':
     optional: true
 
@@ -1083,6 +1077,18 @@ snapshots:
   '@types/node@24.13.3':
     dependencies:
       undici-types: 7.18.2
+
+  '@umx-bot/core@0.9.0':
+    dependencies:
+      '@umx-bot/plugin-sdk': 0.9.0
+      semver: 7.8.6
+
+  '@umx-bot/plugin-sdk@0.9.0': {}
+
+  '@umx-bot/plugin-testkit@0.9.0(@umx-bot/plugin-sdk@0.9.0)':
+    dependencies:
+      '@umx-bot/core': 0.9.0
+      '@umx-bot/plugin-sdk': 0.9.0
 
   '@vercel/oidc@3.2.0': {}
 
@@ -1413,7 +1419,7 @@ snapshots:
       '@rollup/rollup-win32-x64-msvc': 4.62.3
       fsevents: 2.3.3
 
-  semver@7.8.5: {}
+  semver@7.8.6: {}
 
   siginfo@2.0.0: {}
 

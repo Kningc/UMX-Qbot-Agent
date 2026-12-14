@@ -2,12 +2,12 @@
   "schemaVersion": 1,
   "plugins": [
     {
-      "specifier": "@qq-bot/plugin-ai-agent",
+      "specifier": "@umx-bot/plugin-ai-agent",
       "config": {
         "allowedGroupIds": ["REPLACE_WITH_GROUP_ID"],
         "baseURL": "https://api.deepseek.com/v1",
         "model": "deepseek-flash",
-              "spontaneousModel": "deepseek-flash",
+        "spontaneousModel": "deepseek-flash",
         "spontaneousReplyProbability": 0.05,
         "proxyUrl": "",
         "maxInputChars": 8000,

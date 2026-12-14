@@ -1,3 +1,4 @@
+export { failsCommandArgumentParsing } from "./raw-arguments.js";
 export { evaluateExpression } from "./calculator.js";
 export {
   createChatHistorySnapshot,

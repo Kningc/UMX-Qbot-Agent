@@ -1,6 +1,7 @@
-# QQ Bot AI Agent 插件
+# UMX-Bot AI Agent 插件
 
-这是 `@qq-bot/plugin-ai-agent` 的独立开发仓库。插件基于 Vercel AI SDK
+这是 `@umx-bot/plugin-ai-agent` 的独立开发仓库，运行在
+[UMX-Bot](https://github.com/Kningc/UMX-Bot) 框架上（插件 API v2）。插件基于 Vercel AI SDK
 `ToolLoopAgent` 和 Responses API，面向白名单 QQ 群提供受限 AI 助手，不开放服务器、文件、Shell、
 数据库或任意 URL 访问权限。
 
@@ -12,13 +13,15 @@
 - 受限 JavaScript 在独立 QuickJS/WASM 上下文中执行纯计算和 JSON 数据处理，支持有界 console.log/warn/error 调试输出；模型可根据结果修改代码后再次调用，但每次调用不保留状态。
 - QQ 原生 Markdown 输出，并提供纯文本降级。
 - 群内可直接使用 `@机器人 <问题>`，无需添加 `/ai`；单独 `@机器人` 仍显示导航。
+- `/ai` 的问题按原文交给模型：带未闭合引号的问题（如 `/ai what's up`）由插件直接接管，不会被宿主当成命令参数格式错误。
+- `/acl` 对插件的所有入口生效：停用 `ai-agent`（或其 `ai` 命令）、封禁用户后，`/ai`、`@机器人` 提问和自发回复都不再响应。
 - 回复/引用群消息后再询问 AI 时，会自动把被引用文字作为不可信上下文加入问题。
 - 每个群可持久化独立 `AGENT.md` 和最多 20 条长期记忆；群规则与记忆会注入该群后续的 @回复。
 - 模型可在用户明确表达长期偏好、称呼或群内约定时自主追加短记忆；管理员可随时审计和删除，模型不能修改 `AGENT.md`。
 - 本轮只要调用过联网搜索或网页读取，模型提出的记忆写入一律丢弃，防止网页中的注入指令被持久化到后续每次回答。
-- 插件为每个白名单群缓存最近 100 条文字消息；未 @ 的消息可按配置概率触发快速模型，结合目标消息之前的最近 30 条消息生成简短纯文本调侃。
+- 插件为每个白名单群缓存最近 100 条文字消息；未 @ 的消息可按配置概率触发快速模型，结合目标消息之前的最近 30 条消息生成简短纯文本调侃。群管理员可用 `/config set ai-agent spontaneousReplyProbability <值>` 为本群调低或关闭（设为 0），但不能超过清单中的值。
 - @ 或 `ai` 请求启动时会立即冻结当前 100 条缓存的请求级快照；主模型可按需分页调用 `read_chat_history` 翻阅，模型请求结束后快照即过期。
-- 区分超时、模型限流/鉴权、VPN 网络、搜索、QQ 审核与发送错误。
+- 区分超时、模型限流/鉴权、VPN 网络、搜索、QQ 审核与发送错误，并导出插件指标 `qq_bot_plugin_ai_agent_*`：按入口与结果统计的请求数、失败分类、生成耗时、工具调用次数和模型记忆写入。
 - 群聊白名单；私聊和未配置群拒绝使用。
 - 每个工具都有固定输入结构，不提供宿主 Shell 或文件访问；QuickJS 不暴露 Node.js、网络、进程、环境变量、模块和定时器，并限制代码、JSON 输入、返回值、内存、栈及执行时间。
 - 网页读取仅允许公开 HTTPS 地址，并限制重定向、响应大小、内容类型和超时。DNS 在建立连接时解析并校验，实际连接的正是校验过的 IP，可防 DNS 重绑定；地址黑名单覆盖 IANA 全部特殊用途网段。
@@ -26,7 +29,7 @@
 
 ## 开发
 
-要求 Node.js 22 或更高版本，以及 Corepack/pnpm。Node.js 25 起不再自带 Corepack，可用
+要求 Node.js 22.13 或更高版本，以及 Corepack/pnpm。Node.js 25 起不再自带 Corepack，可用
 `npx pnpm@10.15.1` 代替下文的 `corepack pnpm`。
 
 ```bash
@@ -39,7 +42,12 @@ corepack pnpm check
 | 文件 | 职责 |
 |---|---|
 | `index.ts` | 公开 API 与默认插件导出 |
-| `plugin.ts` | 插件装配：白名单、并发、额度、中间件和管理命令 |
+| `plugin.ts` | 插件声明与装配 |
+| `runtime.ts` | 各入口共享的运行时：白名单、会话存储、模型实例、访问控制判断 |
+| `ask.ts` | `/ai`、`@机器人` 提问入口与一次提问的完整流程 |
+| `spontaneous.ts` | 群消息缓存与自发回复 |
+| `admin-commands.ts` / `group-memory.ts` | `/agentmd`、`/memory` 子命令与群规则、记忆存储 |
+| `request-gate.ts` / `settings.ts` / `metrics.ts` | 并发与每日额度、会话设置、插件指标 |
 | `responder.ts` | 工具定义、ToolLoopAgent、自发回复模型 |
 | `config.ts` / `constants.ts` | 配置 schema、默认提示词与各项上限 |
 | `network.ts` / `webpage.ts` | 公网地址校验、校验型 DNS、代理 fetch、网页读取 |
@@ -57,38 +65,52 @@ corepack pnpm typecheck
 corepack pnpm pack:check
 ```
 
-`vendor/` 固定了尚未发布到 npm 的 qq-bot SDK/Core 0.5.0 开发快照，因此本仓库
-不依赖相邻目录中的 qq-bot 源码即可安装、构建和测试。运行时 SDK 仍是 peer
-dependency，由 qq-bot 宿主提供。
+框架包直接取自 npm：运行时 `@umx-bot/plugin-sdk` 是 peer dependency，由 UMX-Bot
+宿主提供；开发时安装同版本的 SDK 和 `@umx-bot/plugin-testkit`。集成测试用
+testkit 的真实内核、命令路由、中间件和存储运行插件，只把平台适配器换成内存实现。
 
 ## 配置与安装
 
 1. 复制 `.env.example`，把密钥配置到宿主的环境变量中；不要提交 `.env`。
 2. 参考 `config.example.json` 设置插件参数。
-3. 参考 `examples/plugins.json` 把插件注册到 qq-bot 宿主。
+3. 参考 `examples/plugins.json` 把插件注册到 UMX-Bot 宿主。
 4. 运行 `corepack pnpm pack` 生成插件包，再由宿主安装该 tarball。
 
 配置中的 `secrets` 只保存环境变量名，不能写入真实密钥。示例中的群号也是占位符。
 
-群管理员或群主可以使用以下命令：
+群管理员或群主可以在群聊中使用以下命令（中文别名见 `/help agentmd`、`/help memory`）：
 
 ```text
-/agentmd show
+/agentmd                 查看本群规则（同 /agentmd show）
 /agentmd set 回答时先给结论
 /agentmd clear
-/memory list
+/memory                  列出本群记忆（同 /memory list）
 /memory add 本群项目叫 QBot
 /memory delete 1
 /memory clear
 ```
 
+`set` 与 `add` 按原文保存，换行、引号和反斜杠都不改动；含未闭合引号的内容（如
+`don't`）由插件直接接管，权限与 `/acl` 规则照常生效。参数错误时回复原因和用法。
+
 ## 独立生产部署
 
-插件拥有自己的 release、提交和回滚边界，不需要修改或提交 `qq-bot` 仓库。
+插件拥有自己的 release、提交和回滚边界，不需要修改或提交 UMX-Bot 仓库。
 生产插件位于 `/home/kningc/apps/qbot-agent`，宿主的共享插件清单只指向稳定入口
-`/home/kningc/apps/qbot-agent/current/dist/index.js`。发布时会在服务器独立安装依赖、
-构建插件、原子切换 `current`，再重启宿主并检查 Gateway/OpenAPI；失败会恢复插件
-软链和共享清单。
+`/home/kningc/apps/qbot-agent/current/dist/index.js`。发布时会在服务器上：
+
+1. 确认宿主是 UMX-Bot，且其 `@umx-bot/plugin-sdk` 满足本插件的 peer 版本范围；
+2. 独立安装依赖并构建插件；
+3. 把插件的 `node_modules/@umx-bot/plugin-sdk` 链接到宿主
+   `current/apps/bot/node_modules/@umx-bot/plugin-sdk`，保证插件与宿主共用同一个 SDK 实例
+   （宿主按对象身份识别 `CommandArgumentError` 等值）；
+4. 用宿主的 `scripts/db-snapshot.mjs` 把数据库快照到 `shared/backups/pre-<id>.sqlite`，
+   与 release 一起按保留数清理；
+5. 原子切换 `current`，重启宿主并检查健康状态。
+
+失败会恢复插件软链和共享清单，但不会自动恢复数据库：插件不迁移数据库结构，恢复只会丢掉
+发布后写入的数据；需要时可手动用快照恢复。宿主之后升级 SDK 时，链接会跟随宿主的 `current`，
+若跨越了插件支持的版本范围，需要先发布兼容的插件版本。
 
 首次使用时复制本地部署配置（该文件已被 Git 忽略）：
 

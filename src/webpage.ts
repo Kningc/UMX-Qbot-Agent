@@ -91,7 +91,7 @@ export async function readPublicWebpage(
       size: WEBPAGE_MAX_RESPONSE_BYTES,
       headers: {
         accept: "text/html,application/xhtml+xml,text/plain;q=0.8",
-        "user-agent": "qq-bot-ai-agent/0.5"
+        "user-agent": "umx-bot-ai-agent/0.6"
       },
       agent
     });

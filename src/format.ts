@@ -1,4 +1,4 @@
-import type { RichMessageContent } from "@qq-bot/plugin-sdk";
+import type { RichMessageContent } from "@umx-bot/plugin-sdk";
 
 export function limitOutput(text: string, maxChars: number): string {
   const normalized = text.trim();
