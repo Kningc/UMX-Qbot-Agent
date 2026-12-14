@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createOpenAI } from "@ai-sdk/openai";
-import type { DeepReadonly } from "@qq-bot/plugin-sdk";
+import type { DeepReadonly } from "@umx-bot/plugin-sdk";
 import { tavily } from "@tavily/core";
 import { ToolLoopAgent, stepCountIs, tool } from "ai";
 import { z } from "zod";
@@ -64,7 +64,7 @@ export function createToolLoopResponder(
   const webSearchClient = config.webSearchApiKey
     ? tavily({
         apiKey: config.webSearchApiKey,
-        clientName: "qq-bot-ai-agent"
+        clientName: "umx-bot-ai-agent"
       })
     : undefined;
   const tools = {

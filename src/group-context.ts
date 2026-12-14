@@ -1,4 +1,4 @@
-import type { IncomingMessage } from "@qq-bot/plugin-sdk";
+import type { IncomingMessage } from "@umx-bot/plugin-sdk";
 import { QUOTED_MESSAGE_MAX_CHARS } from "./constants.js";
 import type { GroupMemoryEntry } from "./types.js";
 
@@ -65,19 +65,11 @@ export function collectRememberedFacts(
   return [...remembered];
 }
 
-export interface QuotedIncomingMessage extends IncomingMessage {
-  quote?: {
-    content: string;
-    attachments: Array<unknown>;
-    referenceId?: string;
-  };
-}
-
 export function includeQuotedMessageInPrompt(
   prompt: string,
   message: IncomingMessage
 ): string {
-  const quote = (message as QuotedIncomingMessage).quote;
+  const quote = message.quote;
   if (!quote) return prompt;
   const normalizedQuote = quote.content.replace(/\s+/gu, " ").trim();
   const quotedContent = normalizedQuote

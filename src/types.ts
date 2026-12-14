@@ -1,4 +1,4 @@
-import type { DeepReadonly } from "@qq-bot/plugin-sdk";
+import type { DeepReadonly } from "@umx-bot/plugin-sdk";
 import type { AiAgentConfig } from "./config.js";
 
 export interface AiAgentResponder {

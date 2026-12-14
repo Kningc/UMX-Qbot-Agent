@@ -1,14 +1,17 @@
-import type {
-  Awaitable,
-  BotAdapter,
-  ChatScope,
-  IncomingMessage,
-  Logger,
-  MemberRole,
-  OutgoingMessage,
-  SentMessage
-} from "@qq-bot/plugin-sdk";
-import { BotKernel } from "@qq-bot/core";
+import {
+  definePlugin,
+  PLUGIN_API_VERSION,
+  type ChatScope,
+  type IncomingMessage,
+  type Logger,
+  type MemberRole,
+  type OutgoingMessage
+} from "@umx-bot/plugin-sdk";
+import {
+  createPluginTestHost,
+  type PluginTestHost,
+  type PluginTestHostOptions
+} from "@umx-bot/plugin-testkit";
 import nodeFetch, { Response as NodeFetchResponse } from "node-fetch";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -21,6 +24,7 @@ import {
   createToolLoopResponder,
   evaluateExpression,
   executeRestrictedJavaScript,
+  failsCommandArgumentParsing,
   extractWebpageText,
   extractMentionPrompt,
   formatAgentReply,
@@ -51,58 +55,63 @@ class TestLogger implements Logger {
   }
 }
 
-class TestAdapter implements BotAdapter {
-  public readonly name = "test";
+/**
+ * Records what reached the platform and can make the next sends fail, by
+ * sitting last in the outbound pipeline of a real plugin test host.
+ */
+class TestChat {
   public readonly sent: OutgoingMessage[] = [];
   public readonly sendFailures: unknown[] = [];
-  private onMessage?: (message: IncomingMessage) => Awaitable<void>;
 
-  public async start(
-    onMessage: (message: IncomingMessage) => Awaitable<void>
-  ): Promise<void> {
-    this.onMessage = onMessage;
-  }
-  public async stop(): Promise<void> {}
-  public async send(message: OutgoingMessage): Promise<SentMessage> {
-    if (this.sendFailures.length > 0) {
-      throw this.sendFailures.shift();
+  public constructor(private readonly host: PluginTestHost) {}
+
+  public readonly plugin = definePlugin({
+    name: "test-recorder",
+    version: "1.0.0",
+    apiVersion: PLUGIN_API_VERSION,
+    setup: (context) => {
+      context.outbound.use(
+        async (message, next) => {
+          if (this.sendFailures.length > 0) {
+            throw this.sendFailures.shift();
+          }
+          const sent = await next();
+          this.sent.push(message);
+          return sent;
+        },
+        { priority: -1_000 }
+      );
     }
-    this.sent.push(message);
-    return {
-      platform: this.name,
-      scope: message.scope,
-      conversationId: message.conversationId,
-      id: `sent-${this.sent.length}`,
-      timestamp: new Date()
-    };
-  }
+  });
+
   public async receive(
     content: string,
     scope: ChatScope,
     conversationId: string,
     authorId = "user-1",
     botMentioned = false,
-    quote?: {
-      content: string;
-      attachments: Array<{ url: string; filename?: string }>;
-      referenceId?: string;
-    },
+    quote?: IncomingMessage["quote"],
     role: MemberRole = "member"
   ): Promise<void> {
-    await this.onMessage?.({
-      id: `message-${this.sent.length}`,
-      platform: "test",
+    await this.host.receive(content, {
       scope,
       conversationId,
-      author: { id: authorId, role },
-      content,
-      attachments: [],
-      mentions: [],
-      ...(quote ? { quote } : {}),
+      authorId,
+      role,
       ...(botMentioned ? { botMentioned: true } : {}),
-      timestamp: new Date()
+      ...(quote ? { quote } : {})
     });
   }
+}
+
+async function createTestBot(
+  logger: Logger = new TestLogger(),
+  options: Omit<PluginTestHostOptions, "logger"> = {}
+): Promise<{ bot: PluginTestHost; adapter: TestChat }> {
+  const bot = createPluginTestHost({ ...options, logger });
+  const adapter = new TestChat(bot);
+  await bot.load(adapter.plugin);
+  return { bot, adapter };
 }
 
 const config = {
@@ -630,8 +639,7 @@ describe("ai-agent plugin", () => {
         type: "aborted"
       });
     });
-    const adapter = new TestAdapter();
-    const bot = new BotKernel({ adapter, logger: new TestLogger() });
+    const { bot, adapter } = await createTestBot();
     await bot.load(
       createAiAgentPlugin({ createResponder: () => ({ generate }) }),
       { config: { ...config, timeoutMs: 240_000 } }
@@ -647,14 +655,13 @@ describe("ai-agent plugin", () => {
 
   it("retries QQ content rejection with a safe classified message", async () => {
     const generate = vi.fn(async () => "answer rejected by QQ");
-    const adapter = new TestAdapter();
+    const { bot, adapter } = await createTestBot();
     adapter.sendFailures.push({
       name: "QqApiError",
       kind: "content",
       errCode: 40034006,
       endpoint: "POST /v2/groups/group/messages"
     });
-    const bot = new BotKernel({ adapter, logger: new TestLogger() });
     await bot.load(
       createAiAgentPlugin({ createResponder: () => ({ generate }) }),
       { config }
@@ -671,8 +678,7 @@ describe("ai-agent plugin", () => {
 
   it("never calls the model in private chat or an unconfigured group", async () => {
     const generate = vi.fn(async () => "should not be returned");
-    const adapter = new TestAdapter();
-    const bot = new BotKernel({ adapter, logger: new TestLogger() });
+    const { bot, adapter } = await createTestBot();
     await bot.load(
       createAiAgentPlugin({
         createResponder: () => ({ generate })
@@ -694,8 +700,7 @@ describe("ai-agent plugin", () => {
 
   it("calls the model only for configured text-only group requests", async () => {
     const generate = vi.fn(async () => "  safe answer  ");
-    const adapter = new TestAdapter();
-    const bot = new BotKernel({ adapter, logger: new TestLogger() });
+    const { bot, adapter } = await createTestBot();
     await bot.load(
       createAiAgentPlugin({
         createResponder: () => ({ generate })
@@ -747,9 +752,8 @@ describe("ai-agent plugin", () => {
         return "";
       }
     );
-    const adapter = new TestAdapter();
     const logger = new TestLogger();
-    const bot = new BotKernel({ adapter, logger });
+    const { bot, adapter } = await createTestBot(logger);
     await bot.load(
       createAiAgentPlugin({ createResponder: () => ({ generate }) }),
       { config }
@@ -778,8 +782,7 @@ describe("ai-agent plugin", () => {
 
   it("accepts mention-only prompts without intercepting empty mentions or commands", async () => {
     const generate = vi.fn(async (_prompt: string) => "mention answer");
-    const adapter = new TestAdapter();
-    const bot = new BotKernel({ adapter, logger: new TestLogger() });
+    const { bot, adapter } = await createTestBot();
     await bot.load(
       createAiAgentPlugin({
         createResponder: () => ({ generate })
@@ -832,8 +835,7 @@ describe("ai-agent plugin", () => {
 
   it("passes quoted reply context to the model for direct mentions", async () => {
     const generate = vi.fn(async (_prompt: string) => "quoted answer");
-    const adapter = new TestAdapter();
-    const bot = new BotKernel({ adapter, logger: new TestLogger() });
+    const { bot, adapter } = await createTestBot();
     await bot.load(
       createAiAgentPlugin({ createResponder: () => ({ generate }) }),
       { config }
@@ -865,8 +867,7 @@ describe("ai-agent plugin", () => {
 
   it("injects administrator-managed group rules and memories", async () => {
     const generate = vi.fn(async (_prompt: string) => "收到");
-    const adapter = new TestAdapter();
-    const bot = new BotKernel({ adapter, logger: new TestLogger() });
+    const { bot, adapter } = await createTestBot();
     await bot.load(
       createAiAgentPlugin({ createResponder: () => ({ generate }) }),
       { config }
@@ -916,8 +917,7 @@ describe("ai-agent plugin", () => {
       if (callCount === 1) await options.remember?.("群友希望被称为老王");
       return "好的";
     };
-    const adapter = new TestAdapter();
-    const bot = new BotKernel({ adapter, logger: new TestLogger() });
+    const { bot, adapter } = await createTestBot();
     await bot.load(
       createAiAgentPlugin({ createResponder: () => ({ generate }) }),
       { config }
@@ -934,8 +934,7 @@ describe("ai-agent plugin", () => {
   it("occasionally replies in plain text using the previous 30 messages", async () => {
     const randomValues = [...Array.from({ length: 31 }, () => 1), 0];
     const generate = vi.fn(async (_prompt: string) => "  哈哈\n确实  ");
-    const adapter = new TestAdapter();
-    const bot = new BotKernel({ adapter, logger: new TestLogger() });
+    const { bot, adapter } = await createTestBot();
     await bot.load(
       createAiAgentPlugin({
         random: () => randomValues.shift() ?? 1,
@@ -973,8 +972,7 @@ describe("ai-agent plugin", () => {
 
   it("freezes a 100-message snapshot as soon as a mentioned request starts", async () => {
     let capturedSnapshot: Parameters<AiAgentResponder["generate"]>[1]["chatHistorySnapshot"];
-    const adapter = new TestAdapter();
-    const bot = new BotKernel({ adapter, logger: new TestLogger() });
+    const { bot, adapter } = await createTestBot();
     await bot.load(
       createAiAgentPlugin({
         createResponder: () => ({
@@ -1093,8 +1091,7 @@ describe("ai-agent plugin", () => {
 
   it("enforces the persistent daily request limit per group", async () => {
     const generate = vi.fn(async () => "answer");
-    const adapter = new TestAdapter();
-    const bot = new BotKernel({ adapter, logger: new TestLogger() });
+    const { bot, adapter } = await createTestBot();
     await bot.load(
       createAiAgentPlugin({
         createResponder: () => ({ generate })
@@ -1115,8 +1112,7 @@ describe("ai-agent plugin", () => {
 
   it("allows unlimited daily requests when the limit is zero", async () => {
     const generate = vi.fn(async () => "answer");
-    const adapter = new TestAdapter();
-    const bot = new BotKernel({ adapter, logger: new TestLogger() });
+    const { bot, adapter } = await createTestBot();
     await bot.load(
       createAiAgentPlugin({
         createResponder: () => ({ generate })
@@ -1134,8 +1130,7 @@ describe("ai-agent plugin", () => {
 
   it("allows immediate repeated requests when cooldown is zero", async () => {
     const generate = vi.fn(async () => "answer");
-    const adapter = new TestAdapter();
-    const bot = new BotKernel({ adapter, logger: new TestLogger() });
+    const { bot, adapter } = await createTestBot();
     await bot.load(
       createAiAgentPlugin({
         createResponder: () => ({ generate })
@@ -1165,8 +1160,7 @@ describe("ai-agent plugin", () => {
           resolvers.push(resolve);
         })
     );
-    const adapter = new TestAdapter();
-    const bot = new BotKernel({ adapter, logger: new TestLogger() });
+    const { bot, adapter } = await createTestBot();
     await bot.load(
       createAiAgentPlugin({ createResponder: () => ({ generate }) }),
       {
@@ -1198,6 +1192,210 @@ describe("ai-agent plugin", () => {
 
     expect(generate).toHaveBeenCalledTimes(3);
     expect(adapter.sent).toHaveLength(4);
+    await bot.stop();
+  });
+  it("detects arguments the host command parser would refuse", () => {
+    expect(failsCommandArgumentParsing("what's up")).toBe(true);
+    expect(failsCommandArgumentParsing('say "hi')).toBe(true);
+    expect(failsCommandArgumentParsing("ends with \\")).toBe(true);
+    expect(failsCommandArgumentParsing("it\\'s fine")).toBe(false);
+    expect(failsCommandArgumentParsing('say "hi" twice')).toBe(false);
+    expect(failsCommandArgumentParsing("普通问题")).toBe(false);
+  });
+
+  it("answers /ai questions with an unclosed quote instead of a parse error", async () => {
+    const generate = vi.fn(async (_prompt: string) => "fine");
+    const { bot, adapter } = await createTestBot();
+    await bot.load(
+      createAiAgentPlugin({ createResponder: () => ({ generate }) }),
+      { config }
+    );
+    await bot.start();
+
+    await adapter.receive("/ai what's up", "group", "allowed-group");
+    await adapter.receive("/问 it's\nfine", "group", "allowed-group", "user-2");
+
+    expect(generate.mock.calls.map((call) => call[0])).toEqual([
+      "what's up",
+      "it's\nfine"
+    ]);
+    expect(adapter.sent.map((message) => message.content)).toEqual([
+      { text: "fine", markdown: "fine" },
+      { text: "fine", markdown: "fine" }
+    ]);
+    await bot.stop();
+  });
+
+  it("honours the access policy for mentions, quoted /ai and spontaneous replies", async () => {
+    const generate = vi.fn(async (_prompt: string) => "answer");
+    const spontaneous = vi.fn(async (_prompt: string) => "quip");
+    const { bot, adapter } = await createTestBot(new TestLogger(), {
+      accessPolicy: {
+        check: ({ message, plugin }) =>
+          plugin === "ai-agent" && message.author.id === "blocked"
+            ? { allowed: false }
+            : { allowed: true }
+      }
+    });
+    await bot.load(
+      createAiAgentPlugin({
+        random: () => 0,
+        createResponder: () => ({ generate }),
+        createSpontaneousResponder: () => ({ generate: spontaneous })
+      }),
+      { config: { ...config, spontaneousReplyProbability: 0.05 } }
+    );
+    await bot.start();
+
+    await adapter.receive("@UMX_bot 你好", "group", "allowed-group", "blocked", true);
+    await adapter.receive("/ai what's up", "group", "allowed-group", "blocked");
+    await adapter.receive("随便聊聊", "group", "allowed-group", "blocked");
+
+    expect(generate).not.toHaveBeenCalled();
+    expect(spontaneous).not.toHaveBeenCalled();
+
+    await adapter.receive("随便聊聊", "group", "allowed-group", "user-1");
+    expect(spontaneous).toHaveBeenCalledOnce();
+    await bot.stop();
+  });
+
+  it("lets a group lower, but not raise, the spontaneous reply probability", async () => {
+    const spontaneous = vi.fn(async (_prompt: string) => "quip");
+    const { bot, adapter } = await createTestBot();
+    await bot.load(
+      createAiAgentPlugin({
+        random: () => 0.01,
+        createSpontaneousResponder: () => ({ generate: spontaneous })
+      }),
+      { config: { ...config, spontaneousReplyProbability: 0.05 } }
+    );
+    await bot.start();
+    const settings = bot.settings.find("ai-agent")?.settings;
+    expect(settings).toBeDefined();
+    const conversation = {
+      level: "conversation" as const,
+      platform: "test",
+      scope: "group" as const,
+      conversationId: "allowed-group"
+    };
+
+    await expect(
+      settings?.set(conversation, { spontaneousReplyProbability: 0.5 })
+    ).rejects.toThrow();
+    await settings?.set(conversation, { spontaneousReplyProbability: 0 });
+    await adapter.receive("随便聊聊", "group", "allowed-group");
+    expect(spontaneous).not.toHaveBeenCalled();
+
+    await settings?.reset(conversation);
+    await adapter.receive("再聊聊", "group", "allowed-group");
+    expect(spontaneous).toHaveBeenCalledOnce();
+    await bot.stop();
+  });
+
+  it("parses admin subcommands and keeps Markdown line breaks", async () => {
+    const { bot, adapter } = await createTestBot();
+    await bot.load(createAiAgentPlugin(), { config });
+    await bot.start();
+    const asAdmin = (content: string) =>
+      adapter.receive(content, "group", "allowed-group", "admin-1", false, undefined, "admin");
+
+    await asAdmin("/agentmd set # 规则\n- 先给结论");
+    await asAdmin("/agentmd");
+    await asAdmin("/agentmd unknown");
+    await asAdmin("/memory add 第一条");
+    await asAdmin("/记忆 添加 第一条");
+    await asAdmin("/memory delete x");
+    await asAdmin("/memory delete 5");
+    await asAdmin("/memory list");
+    await asAdmin("/memory delete 1");
+    await asAdmin("/memory");
+    await adapter.receive("/memory add 不行", "group", "allowed-group", "user-1");
+    await adapter.receive("/memory add 私聊", "direct", "admin-1", "admin-1", false, undefined, "admin");
+
+    const replies = adapter.sent.map((message) => message.content);
+    expect(replies.slice(0, 2)).toEqual([
+      "已更新本群 AGENT.md。",
+      "本群 AGENT.md：\n\n# 规则\n- 先给结论"
+    ]);
+    expect(replies[2]).toContain("多余的参数：unknown");
+    expect(replies.slice(3, 5)).toEqual(["已记住（第 1 条）。", "本群已有这条记忆。"]);
+    expect(replies[5]).toContain("参数 序号 必须是整数");
+    expect(replies.slice(6, 10)).toEqual([
+      "没有这个记忆序号。",
+      "本群记忆：\n1. 第一条",
+      "已删除该条记忆。",
+      "本群还没有长期记忆。"
+    ]);
+    // A member is refused by role; a private chat does not see the command.
+    expect(replies).toHaveLength(11);
+    expect(replies[10]).not.toContain("已记住");
+    await bot.stop();
+  });
+
+  it("stores rules and memories with stray quotes verbatim for admins only", async () => {
+    const { bot, adapter } = await createTestBot();
+    await bot.load(createAiAgentPlugin(), { config });
+    await bot.start();
+    const asRole = (content: string, role: "admin" | "member") =>
+      adapter.receive(content, "group", "allowed-group", `${role}-1`, false, undefined, role);
+
+    await asRole("/群规则 设置 别说 \"好的\n第二行 C:\\temp\\", "admin");
+    await asRole("/agentmd show", "admin");
+    await asRole("/memory add it's QBot", "admin");
+    await asRole("/memory add ", "admin");
+    await asRole("/memory add don't", "member");
+    await asRole("/memory list", "admin");
+
+    expect(adapter.sent.map((message) => message.content)).toEqual([
+      "已更新本群 AGENT.md。",
+      "本群 AGENT.md：\n\n别说 \"好的\n第二行 C:\\temp\\",
+      "已记住（第 1 条）。",
+      "缺少参数 事实\n用法：/memory add <事实>",
+      // A member is not taken over: the router reports the parse error.
+      expect.stringContaining("引号没有闭合"),
+      "本群记忆：\n1. it's QBot"
+    ]);
+    await bot.stop();
+  });
+
+  it("exports request, failure and tool metrics with fixed labels", async () => {
+    const { bot, adapter } = await createTestBot();
+    await bot.load(
+      createAiAgentPlugin({
+        createResponder: () => ({
+          generate: async (_prompt, options) => {
+            options.onDiagnostic?.({
+              activeTools: [],
+              finishReason: "stop",
+              rawFinishReason: "stop",
+              stepCount: 2,
+              maxToolSteps: 6,
+              lastStepHasToolCalls: false,
+              steps: [
+                { stepNumber: 0, finishReason: "tool-calls", rawFinishReason: null, textLength: 0, toolNames: ["web_search"] },
+                { stepNumber: 1, finishReason: "stop", rawFinishReason: null, textLength: 6, toolNames: [] }
+              ],
+              memoryWrites: { proposed: 1, saved: 0, blockedByExternalContent: true },
+              usage: undefined,
+              providerMetadata: undefined
+            });
+            return "answer";
+          }
+        })
+      }),
+      { config }
+    );
+    await bot.start();
+
+    await adapter.receive("/ai hello", "group", "allowed-group");
+    await adapter.receive("/ai hello", "group", "other-group", "user-2");
+
+    const metrics = bot.getMetricsText();
+    expect(metrics).toMatch(/requests_total\{[^}]*trigger="command"[^}]*outcome="answered"[^}]*\} 1/u);
+    expect(metrics).toMatch(/requests_total\{[^}]*trigger="command"[^}]*outcome="rejected"[^}]*\} 1/u);
+    expect(metrics).toMatch(/tool_calls_total\{tool="web_search"\} 1/u);
+    expect(metrics).toMatch(/memory_writes_total\{result="blocked"\} 1/u);
+    expect(metrics).toContain("generation_seconds");
     await bot.stop();
   });
 });

@@ -29,3 +29,23 @@ Relevant production releases before the split:
 No credentials, environment files, production group identifiers, logs,
 databases, SSH material, or runtime state were copied into this repository.
 
+
+## Move to UMX-Bot (plugin 0.6.0)
+
+The qq-bot framework was rewritten and published to npm as UMX-Bot
+(`@umx-bot/*`, plugin API v2). Version 0.6.0 of this plugin drops the pinned
+`vendor/` snapshots of `@qq-bot/plugin-sdk` and `@qq-bot/core` 0.5.0, depends on
+`@umx-bot/plugin-sdk` ^0.9.0 instead, and runs its integration tests on
+`@umx-bot/plugin-testkit`. The package is now `@umx-bot/plugin-ai-agent`; the
+deployment helpers still recognise the old `@qq-bot/plugin-ai-agent` specifier.
+The plugin name `ai-agent`, and with it the storage namespace of group rules,
+memories and daily usage, is unchanged.
+
+The same release adopts the v2 plugin API: `/agentmd` and `/memory` are
+declared subcommands with typed arguments and group-only scopes, `/ai` asks
+for a place in the QQ command panel, spontaneous replies read a per-group
+`/config` value capped by the manifest, the plugin declares the `middleware`
+permission and exports `qq_bot_plugin_ai_agent_*` metrics, and mention and
+spontaneous replies follow `/acl`. Production releases link the plugin's
+`@umx-bot/plugin-sdk` to the host's copy and snapshot the bot database before
+restarting the host.

@@ -2,7 +2,7 @@
 
 set -eu
 
-PROJECT_ROOT="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)"
+PROJECT_ROOT="$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)"
 CONFIG_FILE="${QBOT_AGENT_DEPLOY_CONFIG:-$PROJECT_ROOT/.deploy.env}"
 
 if [ -f "$CONFIG_FILE" ]; then

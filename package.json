@@ -1,12 +1,12 @@
 {
-  "name": "@qq-bot/plugin-ai-agent",
-  "version": "0.5.0",
-  "description": "A restricted ToolLoopAgent plugin for qq-bot with isolated JavaScript and web search",
+  "name": "@umx-bot/plugin-ai-agent",
+  "version": "0.6.0",
+  "description": "A restricted ToolLoopAgent plugin for UMX-Bot with isolated JavaScript and web search",
   "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@10.15.1",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "files": [
     "dist/**/*.js",
@@ -25,30 +25,31 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "check": "pnpm typecheck && pnpm test && pnpm pack:check",
+    "check": "pnpm typecheck && pnpm test && pnpm verify:package && pnpm audit --prod --audit-level=high",
     "deploy:production": "sh deploy/release.sh",
     "pack:check": "pnpm build && npm pack --dry-run --cache .cache/npm",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "verify:package": "pnpm build && node scripts/verify-package.mjs"
   },
   "dependencies": {
-    "@ai-sdk/openai": "^4.0.34",
+    "@ai-sdk/openai": "^4.0.134",
     "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
-    "@tavily/core": "^0.7.6",
-    "ai": "^7.0.44",
+    "@tavily/core": "^0.7.14",
+    "ai": "^7.1.5",
     "node-fetch": "^3.3.2",
     "quickjs-emscripten-core": "^0.32.0",
     "socks-proxy-agent": "^10.1.0",
-    "zod": "^4.0.0"
+    "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "@qq-bot/plugin-sdk": "^0.5.0"
+    "@umx-bot/plugin-sdk": "^0.9.0"
   },
   "devDependencies": {
-    "@qq-bot/core": "file:vendor/qq-bot-core-0.5.0.tgz",
-    "@qq-bot/plugin-sdk": "file:vendor/qq-bot-plugin-sdk-0.5.0.tgz",
     "@types/node": "^24.0.0",
+    "@umx-bot/plugin-sdk": "^0.9.0",
+    "@umx-bot/plugin-testkit": "^0.9.0",
     "typescript": "^5.9.0",
     "vitest": "^3.2.0"
   }
