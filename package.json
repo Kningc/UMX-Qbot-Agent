@@ -34,10 +34,10 @@
     "verify:package": "pnpm build && node scripts/verify-package.mjs"
   },
   "dependencies": {
-    "@ai-sdk/openai": "^4.0.134",
+    "@ai-sdk/openai": "^4.0.140",
     "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
     "@tavily/core": "^1.1.0",
-    "ai": "^7.1.5",
+    "ai": "^7.1.14",
     "node-fetch": "^3.3.2",
     "quickjs-emscripten-core": "^0.32.0",
     "socks-proxy-agent": "^10.1.0",
